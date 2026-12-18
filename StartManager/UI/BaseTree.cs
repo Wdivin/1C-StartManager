@@ -43,6 +43,9 @@ public sealed class BaseTree : TreeView
 
     public int S(int v) => LogicalToDeviceUnits(v);
 
+    static readonly FontFamily? SemiboldFamily =
+        System.Drawing.FontFamily.Families.FirstOrDefault(f => f.Name == "Segoe UI Semibold");
+
     /// <summary>Column rectangles (x, width) for a given client width: name, platform, date, size.</summary>
     public (int nameRight, Rectangle platform, Rectangle date, Rectangle size) Columns(int width, int y = 0, int h = 0)
     {
@@ -88,6 +91,8 @@ public sealed class BaseTree : TreeView
         if (_hover != null && _hover.TreeView == this) Invalidate(RowRect(_hover));
         _hover = null;
     }
+
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Invalidate(); }
 
     protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
@@ -167,12 +172,14 @@ public sealed class BaseTree : TreeView
         Theme.DrawIcon(g, v.Icon, new RectangleF(x, row.Y + (row.Height - iconSize) / 2f, iconSize, iconSize));
         x += iconSize + S(8);
 
-        var style = (v.Bold || v.Kind == RowKind.Folder ? FontStyle.Bold : FontStyle.Regular) | (v.Italic ? FontStyle.Italic : FontStyle.Regular);
-        using (var f = style == FontStyle.Regular ? null : new Font(Font, style))
+        // Bold = Segoe UI Semibold in a soft slate colour, not heavy black
+        var italic = v.Italic ? FontStyle.Italic : FontStyle.Regular;
+        using (var f = v.Bold ? new Font(SemiboldFamily ?? Font.FontFamily, Font.Size, italic | (SemiboldFamily == null ? FontStyle.Bold : 0))
+                     : v.Italic ? new Font(Font, italic) : null)
         {
             var font = f ?? Font;
             int textRight = v.Kind == RowKind.Folder ? row.Right - S(12) : cols.nameRight;
-            TextRenderer.DrawText(g, v.Text, font, new Rectangle(x, row.Y, Math.Max(0, textRight - x), row.Height), v.Fore ?? Theme.Text, flags);
+            TextRenderer.DrawText(g, v.Text, font, new Rectangle(x, row.Y, Math.Max(0, textRight - x), row.Height), v.Fore ?? (v.Bold ? Theme.Strong : Theme.Text), flags);
             if (v.Badge != null)
             {
                 int w = TextRenderer.MeasureText(g, v.Text, font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;

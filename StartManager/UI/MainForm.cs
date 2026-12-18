@@ -51,14 +51,29 @@ public sealed class MainForm : Form
         {
             GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(8, 5, 8, 5), BackColor = Color.White,
         };
+        _search.PlaceholderText = "Поиск (Ctrl+F)";
+        var searchHost = new ToolStripControlHost(new SearchBox(_search)) { AutoSize = false, Margin = new Padding(0, 1, 10, 1) };
+        tools.Items.Add(searchHost);
         var launchBtn = Btn("1С:Предприятие", "Enter", Theme.GPlay, Theme.Green, () => Launch(LaunchMode.Enterprise));
         launchBtn.Font = new Font(Font, FontStyle.Bold);
         tools.Items.Add(launchBtn);
         tools.Items.Add(Btn("Конфигуратор", "Ctrl+Enter", Theme.GWrench, Theme.Accent, () => Launch(LaunchMode.Designer)));
         tools.Items.Add(new ToolStripSeparator());
-        tools.Items.Add(Btn("Добавить", "Ins", Theme.GAdd, Theme.Dim, AddBase));
-        tools.Items.Add(Btn("Изменить", "F2", Theme.GEdit, Theme.Dim, EditBase));
-        tools.Items.Add(Btn("Удалить", "Del", Theme.GDelete, Theme.Dim, DeleteBase));
+        var addBtn = Btn("Добавить базу", "Ins", Theme.GAdd, Color.FromArgb(70, 80, 98), AddBase);
+        addBtn.DisplayStyle = ToolStripItemDisplayStyle.Image;
+        tools.Items.Add(addBtn);
+        var more = new ToolStripDropDownButton
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.Image, ShowDropDownArrow = false, ToolTipText = "Изменить, удалить…",
+            Tag = (Theme.GMore, Color.FromArgb(70, 80, 98)), Padding = new Padding(3, 2, 3, 2),
+        };
+        more.DropDownItems.Add(new ToolStripMenuItem("Свойства базы…", null, (_, _) => EditBase()) { ShortcutKeyDisplayString = "F2" });
+        more.DropDownItems.Add(new ToolStripMenuItem("Запуск с параметрами…", null, (_, _) => LaunchWithParams()) { ShortcutKeyDisplayString = "Ctrl+Shift+Enter" });
+        more.DropDownItems.Add(new ToolStripSeparator());
+        var moreDel = new ToolStripMenuItem("Удалить из списка", null, (_, _) => DeleteBase()) { ShortcutKeyDisplayString = "Del" };
+        more.DropDownItems.Add(moreDel);
+        more.DropDownOpening += (_, _) => moreDel.Enabled = Selected is { } sb && !sb.ReadOnly && !Extras(sb).NoDelete;
+        tools.Items.Add(more);
         tools.Items.Add(new ToolStripSeparator());
         tools.Items.Add(Btn("Обновить", "F5", Theme.GRefresh, Theme.Dim, Reload));
         tools.Items.Add(new ToolStripSeparator());
@@ -105,27 +120,6 @@ public sealed class MainForm : Form
         menu.DropDownItems.Add("Выход", null, (_, _) => { _reallyExit = true; Close(); });
         tools.Items.Add(menu);
 
-        // Search: a rounded box with a magnifier, on a white strip
-        var searchBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
-        searchBox.Paint += (_, e) =>
-        {
-            var r = new Rectangle(0, 0, searchBox.Width - 1, searchBox.Height - 1);
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var path = Theme.Rounded(r, LogicalToDeviceUnits(5));
-            using var p = new Pen(_search.Focused ? Theme.Accent : Color.FromArgb(208, 213, 221));
-            e.Graphics.DrawPath(p, path);
-            int g = LogicalToDeviceUnits(16);
-            Theme.DrawGlyph(e.Graphics, Theme.GSearch, Theme.Faint, new Rectangle(LogicalToDeviceUnits(9), (searchBox.Height - g) / 2, g, g));
-        };
-        searchBox.Click += (_, _) => _search.Focus();
-        _search.Dock = DockStyle.Fill;
-        _search.BackColor = Color.White;
-        searchBox.Controls.Add(_search);
-        _search.GotFocus += (_, _) => searchBox.Invalidate();
-        _search.LostFocus += (_, _) => searchBox.Invalidate();
-        var searchStrip = new Panel { Dock = DockStyle.Top, BackColor = Color.White };
-        searchStrip.Controls.Add(searchBox);
-
         var header = new BaseTreeHeader(_tree);
         var split = _split = new SplitContainer
         {
@@ -141,17 +135,12 @@ public sealed class MainForm : Form
         statusStrip.Items.Add(_status);
 
         Controls.Add(split);
-        Controls.Add(searchStrip);
         Controls.Add(tools);
         Controls.Add(statusStrip);
 
         void ApplyLayout()
         {
-            int pad = LogicalToDeviceUnits(12), boxH = LogicalToDeviceUnits(32);
-            searchStrip.Height = boxH + LogicalToDeviceUnits(14);
-            searchStrip.Padding = new Padding(pad, LogicalToDeviceUnits(8), pad, LogicalToDeviceUnits(6));
-            int textH = _search.PreferredHeight;
-            searchBox.Padding = new Padding(LogicalToDeviceUnits(32), Math.Max(0, (boxH - textH) / 2), LogicalToDeviceUnits(8), 0);
+            searchHost.Size = new Size(LogicalToDeviceUnits(210), LogicalToDeviceUnits(28));
             var px = LogicalToDeviceUnits(18);
             tools.ImageScalingSize = new Size(px, px);
             foreach (ToolStripItem it in tools.Items)
@@ -449,6 +438,7 @@ public sealed class MainForm : Form
                 {
                     Kind = RowKind.Base,
                     Icon = n.Name == "fav" ? RowIcon.Star : IconOf(b),
+                    Bold = n.Name == "fav" && !missing,
                     Text = b.Name,
                     Italic = missing,
                     Fore = missing ? Theme.Error : b.ReadOnly ? Theme.Dim : null,

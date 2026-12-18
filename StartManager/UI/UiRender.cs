@@ -80,6 +80,11 @@ public static class UiRender
                 f.Location = new Point(wa.Right - f.Width - 20, wa.Top + 20);
                 f.Show();
                 f.DemoSelect("MT TEST", "/Типовые");
+                foreach (var w in new[] { 760, 1150, 840, 1060, 980 })
+                {
+                    f.Width = w; f.Left = wa.Right - w - 20;
+                    for (int i = 0; i < 8; i++) { Application.DoEvents(); Thread.Sleep(25); }
+                }
                 var until = DateTime.Now.AddSeconds(2);
                 while (DateTime.Now < until) { Application.DoEvents(); Thread.Sleep(30); }
                 using var bmp = new Bitmap(f.Width, f.Height);

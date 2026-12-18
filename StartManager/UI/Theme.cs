@@ -19,6 +19,7 @@ public static class Theme
     public static readonly Color SelectedBlur = Color.FromArgb(234, 238, 244);
     public static readonly Color Error = Color.FromArgb(185, 50, 40);
     public static readonly Color Warn = Color.FromArgb(176, 110, 0);
+    public static readonly Color Strong = Color.FromArgb(44, 58, 84);   // semibold names (favorites)
     public static readonly Color Green = Color.FromArgb(32, 132, 72);
 
     static readonly Color FolderBody = Color.FromArgb(232, 178, 72);
@@ -150,7 +151,7 @@ public static class Theme
         new InstalledFontCollection().Families.Select(f => f.Name).FirstOrDefault(n => n is "Segoe MDL2 Assets");
 
     public const string GPlay = "\uE768", GWrench = "\uE90F", GAdd = "\uE710", GEdit = "\uE70F", GDelete = "\uE74D",
-        GRefresh = "\uE72C", GSave = "\uE74E", GBroom = "\uEA99", GMenu = "\uE700", GDownload = "\uE896", GSearch = "\uE721";
+        GRefresh = "\uE72C", GSave = "\uE74E", GBroom = "\uEA99", GMenu = "\uE700", GDownload = "\uE896", GSearch = "\uE721", GMore = "\uE712";
 
     /// <summary>Glyph as a bitmap of the given pixel size, or null when no icon font is installed.</summary>
     public static Bitmap? Glyph(string glyph, Color color, int px)
