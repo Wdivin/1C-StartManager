@@ -1,0 +1,73 @@
+name: Build and release
+
+# Push a tag like v2.0.1 to publish a release with ready-to-run exe files.
+# Every push to main is also built, and the exe files are kept as workflow artifacts.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $v = $env:GITHUB_REF_NAME.Substring(1) }
+          else { $v = "2.0.0-dev.$env:GITHUB_RUN_NUMBER" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      # Small exe, needs .NET 10 Desktop Runtime installed
+      - name: Publish (needs .NET runtime)
+        run: >
+          dotnet publish StartManager -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true -p:Version=${{ steps.ver.outputs.version }}
+          -p:DebugType=none -o out/fd
+
+      # Large exe, runs on any Windows 10/11 x64 without installing anything
+      - name: Publish (self-contained)
+        run: >
+          dotnet publish StartManager -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:Version=${{ steps.ver.outputs.version }}
+          -p:DebugType=none -o out/sc
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item out/fd/StartManager.exe release/StartManager.exe
+          Copy-Item out/sc/StartManager.exe release/StartManager-standalone.exe
+          Get-ChildItem release | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StartManager-${{ steps.ver.outputs.version }}
+          path: release/*
+
+      - name: GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $notes = @"
+          **StartManager.exe** — маленький, нужен [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64).
+          **StartManager-standalone.exe** — большой, работает без установки .NET.
+
+          Положите exe в отдельную папку: настройки сохраняются рядом с ним в папке Data.
+          "@
+          gh release create $env:GITHUB_REF_NAME release/StartManager.exe release/StartManager-standalone.exe `
+            --title "StartManager $env:GITHUB_REF_NAME" --notes $notes
