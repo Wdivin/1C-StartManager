@@ -55,18 +55,38 @@ public static class LaunchParams
         P("/ConfigurationRepositoryP", "Пароль пользователя хранилища", "пароль", "D"),
     };
 
-    /// <summary>Appends a key (with a value if given) to a parameter string; values with spaces are quoted.</summary>
+    /// <summary>
+    /// Adds a key to the line. If the key is already there (same name; "+"/"-" variants count as the same key),
+    /// its old value is replaced instead of adding a second copy.
+    /// </summary>
     public static string Append(string current, string key, string? value)
     {
-        var sb = new StringBuilder(current.TrimEnd());
-        if (sb.Length > 0) sb.Append(' ');
-        sb.Append(key);
+        var sb = new StringBuilder(key);
         if (!string.IsNullOrEmpty(value))
         {
             sb.Append(' ');
             sb.Append(NeedsQuotes(value) ? "\"" + value.Replace("\"", "\"\"") + "\"" : value);
         }
-        return sb.ToString();
+        var part = sb.ToString();
+        var family = Family(key);
+        var parts = Split(current);
+        int at = parts.FindIndex(p => Family(p) == family);
+        if (at < 0) parts.Add(part);
+        else
+        {
+            parts[at] = part;
+            for (int i = parts.Count - 1; i > at; i--) if (Family(parts[i]) == family) parts.RemoveAt(i);
+        }
+        return string.Join(" ", parts);
+    }
+
+    /// <summary>Key name of a "/Key value" group: first token, case-insensitive, without a trailing +/-.</summary>
+    static string Family(string part)
+    {
+        var t = part.TrimStart();
+        int sp = t.IndexOfAny(new[] { ' ', '\t' });
+        if (sp >= 0) t = t[..sp];
+        return t.TrimEnd('+', '-').ToLowerInvariant();
     }
 
     static bool NeedsQuotes(string v) =>

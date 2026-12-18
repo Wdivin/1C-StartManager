@@ -170,8 +170,89 @@ public static class SelfTest
                 Check(eplan.Exe == p.ThinExe && edplan.Exe == p.ThickExe, $"explicit exe: {Path.GetFileName(eplan.Exe)} / designer {Path.GetFileName(edplan.Exe)}");
                 var line = LaunchParams.Append(LaunchParams.Append("", "/UC", "12 3"), "/DisableStartupMessages", null);
                 Check(line == "/UC \"12 3\" /DisableStartupMessages", "params append: " + line);
+                var rep = LaunchParams.Append(LaunchParams.Append(LaunchParams.Append("/L ru /UC 1", "/L", "re"), "/L", "we"), "/UseHwLicenses-", null);
+                rep = LaunchParams.Append(rep, "/UseHwLicenses+", null);
+                Check(rep == "/L we /UC 1 /UseHwLicenses+", "params: same key replaced, not duplicated: " + rep);
+                Check(LaunchParams.Append("/LogUI /L ru", "/L", "en") == "/LogUI /L en", "params: /L does not touch /LogUI");
+                Check(NetShares.IsServerOnly(@"\\10.0.0.235", out var h1) && h1 == "10.0.0.235" && NetShares.IsServerOnly(@"\\srv\", out _) && !NetShares.IsServerOnly(@"\\srv\share", out _) && !NetShares.IsServerOnly(@"C:\x", out _), "server-only UNC detection");
+                try { var sh = NetShares.List("127.0.0.1", TimeSpan.FromSeconds(10)); Check(sh.All(s => !s.Name.EndsWith('$')), $"share list of this PC: {sh.Count} ({string.Join(", ", sh.Select(s => s.Name))})"); }
+                catch (Exception ex) { Check(false, "share list of this PC: " + ex.Message); }
                 var parts = LaunchParams.Split("/ConfigurationRepositoryF \"\\\\srv\\repo x\" /N user /DisableSplash");
                 Check(parts.Count == 3 && parts[0] == "/ConfigurationRepositoryF \"\\\\srv\\repo x\"", "params split: " + string.Join(" | ", parts));
+                var cx = new BaseExtras();
+                var ord = Launcher.Build(pb, cx, LaunchMode.Enterprise, platforms, new LaunchOverrides { Client = ClientKind.Thick, ThickMode = ThickMode.Ordinary });
+                Check(ord.Exe == p.ThickExe && ord.Arguments.Contains("/RunModeOrdinaryApplication"), "launch: thick ordinary (ОП)");
+                var man = Launcher.Build(pb, cx, LaunchMode.Enterprise, platforms, new LaunchOverrides { Client = ClientKind.Thick, ThickMode = ThickMode.Managed });
+                Check(man.Arguments.Contains("/RunModeManagedApplication") && !man.Arguments.Contains("Ordinary"), "launch: thick managed (УП)");
+                var thin = Launcher.Build(pb, cx, LaunchMode.Enterprise, platforms, new LaunchOverrides { Client = ClientKind.Thin });
+                Check(thin.Exe == p.ThinExe && !thin.Arguments.Contains("RunMode"), "launch: thin client override");
+                var dsg = Launcher.Build(pb, new BaseExtras { ThickMode = ThickMode.Ordinary }, LaunchMode.Designer, platforms);
+                Check(!dsg.Arguments.Contains("RunMode"), "designer: no run mode keys");
+                var auth = Launcher.Build(pb, new BaseExtras { UseEnterpriseLogin = true, EnterpriseUser = "stored" }, LaunchMode.Enterprise, platforms, new LaunchOverrides { User = "Иванов", Password = "p w" });
+                Check(auth.Arguments.Contains("/N \"Иванов\" /P \"p w\"") && !auth.Arguments.Contains("stored") && auth.SafeArguments.Contains("/P \"***\"") && !auth.SafeArguments.Contains("p w"), "launch with one-off login, password masked in log");
+                var adm = Launcher.Build(pb, cx, LaunchMode.Enterprise, platforms, new LaunchOverrides(RunAsAdmin: true));
+                Check(adm.RunAsAdmin, "launch as administrator");
+                Launcher.AllowOrdinary = false;
+                var ordOff = Launcher.Build(pb, new BaseExtras { ThickMode = ThickMode.Ordinary }, LaunchMode.Enterprise, platforms, new LaunchOverrides { Client = ClientKind.Thick });
+                Launcher.AllowOrdinary = true;
+                Check(!ordOff.Arguments.Contains("RunModeOrdinary"), "ordinary mode switched off: key not added");
+                try { Launcher.Build(pb, cx, LaunchMode.Enterprise, platforms, new LaunchOverrides { Client = ClientKind.Web }); Check(false, "web client refused for a file base"); }
+                catch (LaunchException) { Check(true, "web client refused for a file base"); }
+                var ws = new IniSection("W"); ws.Set("Connect", "ws=\"https://srv/base\";");
+                var wplan = Launcher.Build(new InfoBase(ws, "memory", false), cx, LaunchMode.Enterprise, platforms, new LaunchOverrides { Client = ClientKind.Web });
+                Check(wplan.Exe == "https://srv/base" && wplan.Arguments == "", "web client opens the URL: " + wplan.Exe);
+            }
+
+            // 14. Windows autostart (on a test key, the real Run key is not touched)
+            {
+                const string testKey = @"Software\StartManagerSelfTest\Run";
+                var exe = @"C:\Tools\SM\StartManager.exe";
+                try
+                {
+                    Autostart.Set(AutostartMode.Tray, testKey, exe);
+                    Check(Autostart.Current(testKey) == "\"" + exe + "\" --tray" && Autostart.GetMode(testKey, exe) == AutostartMode.Tray, "autostart to tray: " + Autostart.Current(testKey));
+                    Autostart.Set(AutostartMode.Window, testKey, exe);
+                    Check(Autostart.Current(testKey) == "\"" + exe + "\"" && Autostart.GetMode(testKey, exe) == AutostartMode.Window, "autostart with window: " + Autostart.Current(testKey));
+                    Check(Autostart.GetMode(testKey, @"D:\Other\StartManager.exe") == AutostartMode.Off, "autostart of another copy is not ours");
+                    Autostart.Set(AutostartMode.Off, testKey, exe);
+                    Check(Autostart.Current(testKey) == null && Autostart.GetMode(testKey, exe) == AutostartMode.Off, "autostart off");
+                    Autostart.Set(AutostartMode.Off, testKey, exe);
+                    Check(true, "autostart off twice is fine");
+                }
+                catch (Exception ex) { Check(false, "autostart: " + ex.Message); }
+                finally { try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\StartManagerSelfTest", false); } catch { } }
+            }
+
+            // 13. Default build per line, manual platforms
+            {
+                Platform P(string v, bool manual = false) => new() { Version = Version.Parse(v), BinDir = @"C:\nope\" + v, Arch = Arch.X64, Manual = manual };
+                var fakePlats = new List<Platform> { P("8.5.4.2072"), P("8.5.1.1150"), P("8.5.1.1343"), P("8.3.27.2214") };
+                var keep = PlatformRegistry.LineDefaults;
+                try
+                {
+                    PlatformRegistry.LineDefaults = new();
+                    Check(PlatformRegistry.Resolve(fakePlats, "8.5", Arch.Auto, false)?.Version.ToString() == "8.5.4.2072", "no default: 8.5 → newest 8.5.4");
+                    PlatformRegistry.LineDefaults = new() { ["8.5"] = "8.5.1.1150" };
+                    Check(PlatformRegistry.Resolve(fakePlats, "8.5", Arch.Auto, false)?.Version.ToString() == "8.5.1.1150", "line default: 8.5 → 8.5.1.1150");
+                    Check(PlatformRegistry.Resolve(fakePlats, "", Arch.Auto, false)?.Version.ToString() == "8.5.1.1150", "line default: no version → 8.5.1.1150");
+                    Check(PlatformRegistry.Resolve(fakePlats, "8.5.4", Arch.Auto, false)?.Version.ToString() == "8.5.4.2072", "exact mask 8.5.4 ignores line default");
+                    Check(PlatformRegistry.Resolve(fakePlats, "8.3", Arch.Auto, false)?.Version.ToString() == "8.3.27.2214", "other line unaffected");
+                    PlatformRegistry.LineDefaults = new() { ["8.5"] = "8.5.9" };
+                    Check(PlatformRegistry.Resolve(fakePlats, "8.5", Arch.Auto, false)?.Version.ToString() == "8.5.4.2072", "missing default build falls back to newest");
+                }
+                finally { PlatformRegistry.LineDefaults = keep; }
+
+                var manDir = Path.Combine(root, "manual", "8.5.1.1150", "bin");
+                Directory.CreateDirectory(manDir);
+                File.Copy(p.ThinExe, Path.Combine(manDir, "1cv8c.exe"));
+                var ms = AppSettings.Load(Path.Combine(root, "manual", "settings.json"));
+                ms.ManualPlatforms.Add(Path.Combine(manDir, "1cv8c.exe"));
+                ms.ManualPlatforms.Add(Path.Combine(root, "nowhere", "1cv8.exe"));
+                var withManual = PlatformRegistry.Discover(ms);
+                var mp = withManual.FirstOrDefault(x => x.Manual);
+                Check(mp != null && mp.BinDir == manDir && mp.HasThin && !mp.HasThick && withManual.Count(x => x.Manual) == 1,
+                    $"manual platform added: {mp} in {mp?.BinDir} (missing file skipped)");
+                PlatformRegistry.LineDefaults = keep;
             }
 
             // 12. Groups (folders) in ibases.v8i are sections without Connect=

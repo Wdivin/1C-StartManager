@@ -23,7 +23,7 @@ public sealed class LaunchParamsForm : Form
     readonly CheckBox _useEpf = new() { Text = "Запустить обработку:", AutoSize = true };
     readonly TextBox _epf = new() { Dock = DockStyle.Fill };
     readonly CheckBox _useVer = new() { Text = "Использовать версию:", AutoSize = true };
-    readonly ComboBox _ver = new() { Width = 160 };
+    readonly VersionCombo _ver = new() { Width = 160 };
 
     public string Parameters => _line.Text.Trim();
     public LaunchMode Mode => _rbCfg.Checked ? LaunchMode.Designer : LaunchMode.Enterprise;
@@ -139,8 +139,7 @@ public sealed class LaunchParamsForm : Form
 
             if (platforms != null)
             {
-                foreach (var m in platforms.Select(p => $"{p.Version.Major}.{p.Version.Minor}").Distinct()) _ver.Items.Add(m);
-                foreach (var p in platforms) _ver.Items.Add(p.Version.ToString());
+                _ver.Fill(platforms);
             }
             if (x != null)
             {
@@ -191,7 +190,8 @@ public sealed class LaunchParamsForm : Form
             _list.Items.Add(it);
         }
         foreach (var d in _settings.CustomParams) AddDef(d, true);
-        foreach (var d in LaunchParams.BuiltIn) AddDef(d, false);
+        foreach (var d in LaunchParams.BuiltIn)
+            if (Launcher.AllowOrdinary || !d.Key.Equals("/RunModeOrdinaryApplication", StringComparison.OrdinalIgnoreCase)) AddDef(d, false);
         _list.EndUpdate();
         if (keep != null)
             foreach (ListViewItem it in _list.Items)

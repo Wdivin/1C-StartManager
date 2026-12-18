@@ -55,7 +55,7 @@ static class Program
             var s = AppSettings.Load();
             var store = new InfoBaseStore();
             store.Load();
-            var platforms = PlatformRegistry.Discover(s.ExtraPlatformRoots);
+            var platforms = PlatformRegistry.Discover(s);
             var lines = new List<string> { "Platforms:" };
             lines.AddRange(platforms.Select(p => $"  {p}  {p.BinDir}"));
             lines.Add($"Bases from {store.UserFile}:");
@@ -89,7 +89,7 @@ static class Program
         ApplicationConfiguration.Initialize();
         Updater.CleanupOld();
         var settings = AppSettings.Load();
-        var form = new MainForm(settings);
+        var form = new MainForm(settings) { StartInTray = args.Contains("--tray") };
 
         var listener = new Thread(() =>
         {

@@ -10,6 +10,9 @@ public sealed class Platform
     public required Version Version { get; init; }
     public required string BinDir { get; init; }
     public required Arch Arch { get; init; }
+    /// <summary>Added by hand in the platforms window (not found by scanning).</summary>
+    public bool Manual { get; init; }
+    public string Line => $"{Version.Major}.{Version.Minor}";
 
     public string ThickExe => Path.Combine(BinDir, "1cv8.exe");
     public string ThinExe => Path.Combine(BinDir, "1cv8c.exe");
@@ -26,7 +29,7 @@ public sealed class Platform
         Version? v = null;
         if (fv.FileMajorPart > 0) v = new Version(fv.FileMajorPart, fv.FileMinorPart, fv.FileBuildPart, fv.FilePrivatePart);
         else Version.TryParse(Path.GetFileName(Path.GetDirectoryName(dir)) ?? "", out v);
-        return new Platform { Version = v ?? new Version(0, 0, 0, 0), BinDir = dir, Arch = PlatformRegistry.PeArch(exe) };
+        return new Platform { Version = v ?? new Version(0, 0, 0, 0), BinDir = dir, Arch = PlatformRegistry.PeArch(exe), Manual = true };
     }
 }
 
@@ -37,6 +40,28 @@ public sealed class Platform
 public static class PlatformRegistry
 {
     static readonly Regex VersionDir = new(@"^\d+\.\d+\.\d+\.\d+$", RegexOptions.Compiled);
+
+    /// <summary>Per-line default builds ("8.5" → "8.5.1.1150"), from settings. Applied by <see cref="Resolve"/>.</summary>
+    public static Dictionary<string, string> LineDefaults { get; set; } = new();
+
+    /// <summary>Everything the settings know about: scanned platforms + hand-added executables; also applies line defaults.</summary>
+    public static List<Platform> Discover(AppSettings s)
+    {
+        LineDefaults = new Dictionary<string, string>(s.PlatformDefaults);
+        var list = Discover(s.ExtraPlatformRoots);
+        foreach (var exe in s.ManualPlatforms)
+        {
+            try
+            {
+                if (!File.Exists(exe)) continue;
+                var p = Platform.FromExe(exe);
+                if (list.Any(x => string.Equals(x.BinDir.TrimEnd('\\'), p.BinDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) continue;
+                list.Add(p);
+            }
+            catch { }
+        }
+        return list.OrderByDescending(p => p.Version).ThenBy(p => p.Arch).ToList();
+    }
 
     public static List<Platform> Discover(IEnumerable<string>? extraRoots = null)
     {
@@ -123,6 +148,17 @@ public static class PlatformRegistry
     /// architecture (Auto prefers x64). Returns null if nothing matches the mask.
     /// </summary>
     public static Platform? Resolve(IReadOnlyList<Platform> all, string? mask, Arch arch, bool needThick)
+    {
+        var best = Newest(all, mask, arch, needThick);
+        if (best == null) return null;
+        // A mask no finer than a line ("8.5", "8" or none) uses the default build chosen for that line, if set and installed.
+        int depth = string.IsNullOrWhiteSpace(mask) ? 0 : mask.Trim().Split('.', StringSplitOptions.RemoveEmptyEntries).Length;
+        if (depth <= 2 && LineDefaults.TryGetValue(best.Line, out var dv) && !string.IsNullOrWhiteSpace(dv))
+            return Newest(all, dv, arch, needThick) ?? best;
+        return best;
+    }
+
+    static Platform? Newest(IReadOnlyList<Platform> all, string? mask, Arch arch, bool needThick)
     {
         var candidates = all.Where(p => MatchesMask(p.Version, mask) && (!needThick || p.HasThick)).ToList();
         if (candidates.Count == 0) return null;

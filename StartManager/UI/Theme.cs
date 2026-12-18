@@ -92,6 +92,15 @@ public static class Theme
         g.Restore(state);
     }
 
+    /// <summary>Row icon as a bitmap (menus).</summary>
+    public static Bitmap IconBitmap(RowIcon icon, int px)
+    {
+        var bmp = new Bitmap(px, px);
+        using var g = Graphics.FromImage(bmp);
+        DrawIcon(g, icon, new RectangleF(0, 0, px, px));
+        return bmp;
+    }
+
     static void Cylinder(Graphics g, Color c)
     {
         var dark = ControlPaint.Dark(c, 0.1f);

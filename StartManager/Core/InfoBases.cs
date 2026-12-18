@@ -1,6 +1,9 @@
 namespace StartManager.Core;
 
-public enum ClientKind { Auto, Thin, Thick }
+public enum ClientKind { Auto, Thin, Thick, Web }
+
+/// <summary>Thick client run mode: as the configuration decides, managed (УП) or ordinary (ОП) application.</summary>
+public enum ThickMode { Default, Managed, Ordinary }
 public enum LaunchMode { Enterprise, Designer }
 
 /// <summary>
@@ -52,12 +55,14 @@ public sealed class InfoBase
         {
             "ThinClient" => ClientKind.Thin,
             "ThickClient" => ClientKind.Thick,
+            "WebClient" => ClientKind.Web,
             _ => ClientKind.Auto,
         };
         set => Section.Set("App", value switch
         {
             ClientKind.Thin => "ThinClient",
             ClientKind.Thick => "ThickClient",
+            ClientKind.Web => "WebClient",
             _ => "Auto",
         });
     }

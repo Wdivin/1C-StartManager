@@ -15,10 +15,21 @@ public sealed class LaunchPlan
 }
 
 /// <summary>One-off changes for a single launch ("Запуск с параметрами").</summary>
-public sealed record LaunchOverrides(string? ExtraArgs = null, string? Version = null, bool? RunAsAdmin = null, string? ExternalProcessing = null);
+public sealed record LaunchOverrides(string? ExtraArgs = null, string? Version = null, bool? RunAsAdmin = null, string? ExternalProcessing = null)
+{
+    /// <summary>Client for this launch only (Enterprise mode).</summary>
+    public ClientKind? Client { get; init; }
+    public ThickMode? ThickMode { get; init; }
+    /// <summary>Log in as this user for this launch only (password in plain text, never stored).</summary>
+    public string? User { get; init; }
+    public string? Password { get; init; }
+}
 
 public static class Launcher
 {
+    /// <summary>Settings switch "режим обычного приложения": when off, ordinary mode is hidden everywhere and never forced.</summary>
+    public static bool AllowOrdinary { get; set; } = true;
+
     /// <summary>Builds the command line. Throws <see cref="LaunchException"/> with a user-facing message.</summary>
     public static LaunchPlan Build(InfoBase b, BaseExtras x, LaunchMode mode, IReadOnlyList<Platform> platforms, LaunchOverrides? o = null)
     {
@@ -26,8 +37,23 @@ public static class Launcher
         if (mode == LaunchMode.Designer && b.IsWeb)
             throw new LaunchException("Конфигуратор нельзя открыть для web-базы.");
 
-        bool needThick = mode == LaunchMode.Designer || b.Client == ClientKind.Thick;
+        var client = mode == LaunchMode.Designer ? ClientKind.Thick : o?.Client ?? b.Client;
+        bool needThick = client == ClientKind.Thick;
         var version = o?.Version ?? b.Version;
+
+        if (client == ClientKind.Web)
+        {
+            // Web client = the published base opened in the browser.
+            if (!b.IsWeb || string.IsNullOrWhiteSpace(b.ConnectParam("ws")))
+                throw new LaunchException("Веб-клиент доступен только для баз, опубликованных на веб-сервере (подключение ws=…).");
+            var url = b.ConnectParam("ws")!.Trim();
+            return new LaunchPlan
+            {
+                Exe = url, Arguments = "", SafeArguments = "",
+                Platform = PlatformRegistry.Resolve(platforms, version, x.Arch, false) ?? platforms.FirstOrDefault()
+                           ?? new Platform { Version = new Version(0, 0), BinDir = "", Arch = Arch.X64 },
+            };
+        }
         string exe;
         Platform? platform;
         if (o?.Version == null && !string.IsNullOrWhiteSpace(x.ExePath))
@@ -38,11 +64,14 @@ public static class Launcher
             var dir = Path.GetDirectoryName(exe)!;
             platform = platforms.FirstOrDefault(p => string.Equals(p.BinDir.TrimEnd('\\'), dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                        ?? Platform.FromExe(exe);
-            if (mode == LaunchMode.Designer && Path.GetFileName(exe).Equals("1cv8c.exe", StringComparison.OrdinalIgnoreCase))
+            if (needThick && Path.GetFileName(exe).Equals("1cv8c.exe", StringComparison.OrdinalIgnoreCase))
             {
-                if (!platform.HasThick) throw new LaunchException("Для Конфигуратора нужен 1cv8.exe, а указан тонкий клиент 1cv8c.exe.");
+                if (!platform.HasThick) throw new LaunchException(mode == LaunchMode.Designer
+                    ? "Для Конфигуратора нужен 1cv8.exe, а указан тонкий клиент 1cv8c.exe."
+                    : "Для толстого клиента нужен 1cv8.exe, а указан тонкий клиент 1cv8c.exe.");
                 exe = platform.ThickExe;
             }
+            else if (client == ClientKind.Thin && platform.HasThin) exe = platform.ThinExe;
         }
         else
         {
@@ -60,8 +89,8 @@ public static class Launcher
                     $".\nУстановлены: {installed}.");
             }
 
-            if (mode == LaunchMode.Designer || b.Client == ClientKind.Thick) exe = platform.ThickExe;
-            else if (b.Client == ClientKind.Thin || b.IsWeb) exe = platform.HasThin ? platform.ThinExe : platform.ThickExe;
+            if (needThick) exe = platform.ThickExe;
+            else if (client == ClientKind.Thin || b.IsWeb) exe = platform.HasThin ? platform.ThinExe : platform.ThickExe;
             else exe = platform.HasThick ? platform.ThickExe : platform.ThinExe; // Auto: 1cv8.exe decides itself
         }
 
@@ -76,12 +105,25 @@ public static class Launcher
 
         Add(mode == LaunchMode.Designer ? "DESIGNER" : "ENTERPRISE");
         Add("/IBConnectionString " + Q(b.Connect));
+        if (mode == LaunchMode.Enterprise && client == ClientKind.Thick)
+        {
+            var tm = o?.ThickMode ?? x.ThickMode;
+            if (tm == ThickMode.Ordinary && AllowOrdinary) Add("/RunModeOrdinaryApplication");
+            else if (tm == ThickMode.Managed) Add("/RunModeManagedApplication");
+        }
 
         bool useLogin = mode == LaunchMode.Designer ? x.UseDesignerLogin : x.UseEnterpriseLogin;
         var user = mode == LaunchMode.Designer ? x.DesignerUser : x.EnterpriseUser;
         var pwd = Secret.Unprotect(mode == LaunchMode.Designer ? x.DesignerPassword : x.EnterprisePassword);
 
-        if (x.OsAuthentication) Add("/WA+");
+        if (o?.User != null)
+        {
+            // One-off login ("Запустить с авторизацией")
+            Add("/WA-");
+            Add("/N " + Q(o.User));
+            if (!string.IsNullOrEmpty(o.Password)) Add("/P " + Q(o.Password), "/P \"***\"");
+        }
+        else if (x.OsAuthentication) Add("/WA+");
         else if (useLogin && !string.IsNullOrEmpty(user))
         {
             Add("/WA-");
@@ -125,7 +167,7 @@ public static class Launcher
         var psi = new ProcessStartInfo(plan.Exe, plan.Arguments)
         {
             UseShellExecute = true,
-            WorkingDirectory = Path.GetDirectoryName(plan.Exe)!,
+            WorkingDirectory = File.Exists(plan.Exe) ? Path.GetDirectoryName(plan.Exe)! : "",
         };
         if (plan.RunAsAdmin) psi.Verb = "runas";
         Process.Start(psi);

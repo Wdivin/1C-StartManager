@@ -18,7 +18,7 @@ public static class Prompt
         foreach (var (label, value) in fields)
         {
             t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 7, 6, 3) });
-            var tb = new TextBox { Text = value, Dock = DockStyle.Fill };
+            var tb = new TextBox { Text = value, Dock = DockStyle.Fill, UseSystemPasswordChar = label.StartsWith("Пароль") };
             boxes.Add(tb);
             t.Controls.Add(tb);
         }
@@ -32,6 +32,8 @@ public static class Prompt
         f.Controls.Add(t);
         f.AcceptButton = ok;
         f.CancelButton = cancel;
+        // Start in the first empty field (e.g. the password when the user is already filled in)
+        f.Shown += (_, _) => (boxes.FirstOrDefault(b => b.TextLength == 0) ?? boxes.FirstOrDefault())?.Focus();
         return f.ShowDialog(owner) == DialogResult.OK ? boxes.Select(b => b.Text).ToArray() : null;
     }
 }

@@ -19,7 +19,7 @@ public sealed class BaseEditForm : Form
     readonly TextBox _note = new() { Dock = DockStyle.Fill, Multiline = true, Height = 48, ScrollBars = ScrollBars.Vertical };
     readonly RadioButton _rbVersion = new() { Text = "Версия платформы:", AutoSize = true, Checked = true };
     readonly RadioButton _rbExe = new() { Text = "Исполняемый файл:", AutoSize = true };
-    readonly ComboBox _version = new() { Dock = DockStyle.Fill };
+    readonly VersionCombo _version = new() { Dock = DockStyle.Fill };
     readonly TextBox _exe = new() { Dock = DockStyle.Fill };
     readonly ComboBox _arch = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
     readonly ComboBox _client = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -215,8 +215,7 @@ public sealed class BaseEditForm : Form
 
     string? PickFolder(string current)
     {
-        using var d = new FolderBrowserDialog { SelectedPath = current };
-        return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
+        return FolderPicker.Pick(this, current);
     }
 
     // ---------- pages ----------
@@ -336,12 +335,15 @@ public sealed class BaseEditForm : Form
         _folder.Items.AddRange(_store.AllFolders().Cast<object>().ToArray());
         if (!_folder.Items.Contains("/")) _folder.Items.Insert(0, "/");
 
-        _version.Items.Add("");
-        foreach (var mask in _platforms.Select(p => $"{p.Version.Major}.{p.Version.Minor}").Distinct()) _version.Items.Add(mask);
-        foreach (var v in _platforms.Select(p => p.Version.ToString()).Distinct()) _version.Items.Add(v);
+        _version.Fill(_platforms);
 
         _arch.Items.AddRange(new object[] { "Авто (предпочитать x64)", "x64", "x86 (32 бит)" });
-        _client.Items.AddRange(new object[] { "Автоматический", "Тонкий клиент", "Толстый клиент" });
+        _client.Items.Add(new ClientChoice("Автоматический", ClientKind.Auto, ThickMode.Default));
+        _client.Items.Add(new ClientChoice("Тонкий клиент", ClientKind.Thin, ThickMode.Default));
+        _client.Items.Add(new ClientChoice("Толстый клиент", ClientKind.Thick, ThickMode.Default));
+        _client.Items.Add(new ClientChoice("Толстый клиент (управляемое приложение)", ClientKind.Thick, ThickMode.Managed));
+        if (Launcher.AllowOrdinary) _client.Items.Add(new ClientChoice("Толстый клиент (обычное приложение)", ClientKind.Thick, ThickMode.Ordinary));
+        _client.Items.Add(new ClientChoice("Веб-клиент (в браузере)", ClientKind.Web, ThickMode.Default));
         _dbl.Items.AddRange(new object[] { "1С:Предприятие", "Конфигуратор" });
 
         if (_base != null)
@@ -352,7 +354,9 @@ public sealed class BaseEditForm : Form
             else if (_base.IsWeb) { _rbWeb.Checked = true; _url.Text = _base.ConnectParam("ws"); }
             else { _rbFile.Checked = true; _filePath.Text = _base.ConnectParam("File"); }
             _version.Text = _base.Version;
-            _client.SelectedIndex = (int)_base.Client;
+            var mode = _base.Client == ClientKind.Thick ? _x.ThickMode : ThickMode.Default;
+            if (mode == ThickMode.Ordinary && !Launcher.AllowOrdinary) mode = ThickMode.Default; // ordinary mode switched off in settings
+            _client.SelectedItem = _client.Items.Cast<ClientChoice>().FirstOrDefault(c => c.Kind == _base.Client && c.Mode == mode) ?? _client.Items[0];
         }
         else
         {
@@ -443,7 +447,11 @@ public sealed class BaseEditForm : Form
             if (_base == null || !SameTarget(_base, connect)) b.Connect = connect;
             b.Folder = InfoBaseStore.NormalizeFolder(_folder.Text);
             b.Version = _rbVersion.Checked ? _version.Text.Trim() : b.Version;
-            b.Client = (ClientKind)Math.Max(0, _client.SelectedIndex);
+            var choice = _client.SelectedItem as ClientChoice ?? (ClientChoice)_client.Items[0];
+            b.Client = choice.Kind;
+            // A base set to "ordinary" keeps it while that mode is hidden, unless the user picked something else.
+            if (!(choice.Kind == ClientKind.Thick && choice.Mode == ThickMode.Default && _x.ThickMode == ThickMode.Ordinary && !Launcher.AllowOrdinary))
+                _x.ThickMode = choice.Mode;
             ResultBase = b;
         }
         else ResultBase = _base;
@@ -502,4 +510,9 @@ public sealed class BaseEditForm : Form
             UiRender.Save(this, Path.Combine(dir, $"{prefix}_{i + 1}.png"));
         }
     }
+}
+
+sealed record ClientChoice(string Text, ClientKind Kind, ThickMode Mode)
+{
+    public override string ToString() => Text;
 }

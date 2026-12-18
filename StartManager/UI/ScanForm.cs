@@ -35,8 +35,7 @@ public sealed class ScanForm : Form
         var drives = new Button { Text = "Все диски", Width = 125 };
         addRoot.Click += (_, _) =>
         {
-            using var d = new FolderBrowserDialog();
-            if (d.ShowDialog(this) == DialogResult.OK && !_roots.Items.Contains(d.SelectedPath)) _roots.Items.Add(d.SelectedPath);
+            if (FolderPicker.Pick(this, null) is { } path && !_roots.Items.Contains(path)) _roots.Items.Add(path);
         };
         delRoot.Click += (_, _) => { if (_roots.SelectedItem != null) _roots.Items.Remove(_roots.SelectedItem); };
         drives.Click += (_, _) =>

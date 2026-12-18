@@ -10,6 +10,7 @@ public sealed class BaseExtras
 {
     public Arch Arch { get; set; } = Arch.Auto;
     public bool RunAsAdmin { get; set; }
+    public ThickMode ThickMode { get; set; } = ThickMode.Default;
     public bool OsAuthentication { get; set; }
 
     public bool UseEnterpriseLogin { get; set; }
@@ -66,8 +67,18 @@ public sealed class AppSettings
 {
     public Dictionary<string, BaseExtras> Bases { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> ExtraPlatformRoots { get; set; } = new();
+    /// <summary>Platforms added by hand: paths to 1cv8.exe / 1cv8c.exe (may be unregistered in the system).</summary>
+    public List<string> ManualPlatforms { get; set; } = new();
+    /// <summary>Default build per line, e.g. "8.5" → "8.5.1.1150": used for bases asking for "8.5" or for no version.</summary>
+    public Dictionary<string, string> PlatformDefaults { get; set; } = new();
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool HideOnLaunch { get; set; }
+    /// <summary>After launching a base: minimize the window to the taskbar (when HideOnLaunch is off).</summary>
+    public bool MinimizeOnLaunch { get; set; }
+    public bool TrayOnMinimize { get; set; }
+    public bool TrayOnEsc { get; set; } = true;
+    /// <summary>Show and use the thick client "ordinary application" mode (old 8.x configurations).</summary>
+    public bool UseOrdinaryApp { get; set; } = true;
     public bool ShowRecent { get; set; } = true;
     public int RecentCount { get; set; } = 7;
     public bool LegacyImportDone { get; set; }

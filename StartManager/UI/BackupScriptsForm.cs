@@ -112,8 +112,7 @@ public sealed class BackupScriptsForm : Form
         var b = new Button { Text = "...", AutoSize = true };
         b.Click += (_, _) =>
         {
-            using var d = new FolderBrowserDialog { SelectedPath = box.Text };
-            if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.SelectedPath;
+            if (FolderPicker.Pick(this, box.Text) is { } path) box.Text = path;
         };
         p.Controls.Add(box); p.Controls.Add(b);
         return p;

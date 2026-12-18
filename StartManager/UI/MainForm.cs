@@ -31,6 +31,7 @@ public sealed class MainForm : Form
     public MainForm(AppSettings settings, string? v8iPath = null, bool offscreen = false)
     {
         _settings = settings;
+        Launcher.AllowOrdinary = settings.UseOrdinaryApp;
         _store = new InfoBaseStore(v8iPath);
         _offscreen = offscreen;
         Text = $"1C StartManager {Updater.CurrentText}";
@@ -52,10 +53,19 @@ public sealed class MainForm : Form
             GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(8, 5, 8, 5), BackColor = Color.White,
         };
         _search.PlaceholderText = "Поиск (Ctrl+F)";
-        var searchHost = new ToolStripControlHost(new SearchBox(_search)) { AutoSize = false, Margin = new Padding(0, 1, 10, 1) };
+        var searchHost = _searchHost = new ToolStripControlHost(new SearchBox(_search)) { AutoSize = false, Margin = new Padding(0, 1, 6, 1), Visible = false };
         tools.Items.Add(searchHost);
-        var launchBtn = Btn("1С:Предприятие", "Enter", Theme.GPlay, Theme.Green, () => Launch(LaunchMode.Enterprise));
-        launchBtn.Font = new Font(Font, FontStyle.Bold);
+        _searchBtn = Btn("Поиск", "Ctrl+F", Theme.GSearch, Color.FromArgb(70, 80, 98), () => ShowSearch(null));
+        _searchBtn.DisplayStyle = ToolStripItemDisplayStyle.Image;
+        tools.Items.Add(_searchBtn);
+        // Click = launch as usual; the arrow opens the other ways to launch 1С:Предприятие.
+        var launchBtn = new ToolStripSplitButton("1С:Предприятие")
+        {
+            Tag = (Theme.GPlay, Theme.Green), DisplayStyle = ToolStripItemDisplayStyle.ImageAndText, Font = new Font(Font, FontStyle.Bold),
+            ToolTipText = "1С:Предприятие (Enter). Стрелка — другие варианты запуска", Padding = new Padding(3, 2, 3, 2),
+        };
+        launchBtn.ButtonClick += (_, _) => Launch(LaunchMode.Enterprise);
+        FillLaunchMenu(launchBtn.DropDown);
         tools.Items.Add(launchBtn);
         tools.Items.Add(Btn("Конфигуратор", "Ctrl+Enter", Theme.GWrench, Theme.Accent, () => Launch(LaunchMode.Designer)));
         tools.Items.Add(new ToolStripSeparator());
@@ -68,6 +78,7 @@ public sealed class MainForm : Form
             Tag = (Theme.GMore, Color.FromArgb(70, 80, 98)), Padding = new Padding(3, 2, 3, 2),
         };
         more.DropDownItems.Add(new ToolStripMenuItem("Свойства базы…", null, (_, _) => EditBase()) { ShortcutKeyDisplayString = "F2" });
+        more.DropDownItems.Add(new ToolStripMenuItem("Сведения о базе…", null, (_, _) => ShowBaseInfo()) { ShortcutKeyDisplayString = "Ctrl+I" });
         more.DropDownItems.Add(new ToolStripMenuItem("Запуск с параметрами…", null, (_, _) => LaunchWithParams()) { ShortcutKeyDisplayString = "Ctrl+Shift+Enter" });
         more.DropDownItems.Add(new ToolStripSeparator());
         var moreDel = new ToolStripMenuItem("Удалить из списка", null, (_, _) => DeleteBase()) { ShortcutKeyDisplayString = "Del" };
@@ -75,23 +86,24 @@ public sealed class MainForm : Form
         more.DropDownOpening += (_, _) => moreDel.Enabled = Selected is { } sb && !sb.ReadOnly && !Extras(sb).NoDelete;
         tools.Items.Add(more);
         tools.Items.Add(new ToolStripSeparator());
-        tools.Items.Add(Btn("Обновить", "F5", Theme.GRefresh, Theme.Dim, Reload));
+        var refreshBtn = Btn("Обновить список", "F5", Theme.GRefresh, Color.FromArgb(70, 80, 98), Reload);
+        refreshBtn.DisplayStyle = ToolStripItemDisplayStyle.Image;
+        tools.Items.Add(refreshBtn);
         tools.Items.Add(new ToolStripSeparator());
-        var bk = new ToolStripDropDownButton("Резервирование") { Tag = (Theme.GSave, Theme.Dim) };
+        var bk = new ToolStripDropDownButton("Резервирование") { Tag = (Theme.GSave, Color.FromArgb(70, 80, 98)), DisplayStyle = ToolStripItemDisplayStyle.Image, ToolTipText = "Резервное копирование баз" };
         bk.DropDownItems.Add(new ToolStripMenuItem("Выгрузить…", null, (_, _) => OpenBackup(false)) { ShortcutKeyDisplayString = "Ctrl+Shift+F5" });
         bk.DropDownItems.Add(new ToolStripMenuItem("Список копий / восстановление…", null, (_, _) => OpenBackup(true)) { ShortcutKeyDisplayString = "Ctrl+Shift+F7" });
         bk.DropDownItems.Add(new ToolStripSeparator());
         bk.DropDownItems.Add("Сценарии резервирования…", null, (_, _) => EditScripts());
         tools.Items.Add(bk);
-        var cache = new ToolStripDropDownButton("Кеш") { Tag = (Theme.GBroom, Theme.Dim) };
+        var cache = new ToolStripDropDownButton("Кеш") { Tag = (Theme.GBroom, Color.FromArgb(70, 80, 98)), DisplayStyle = ToolStripItemDisplayStyle.Image, ToolTipText = "Очистка кеша" };
         cache.DropDownItems.Add("Очистить программный кеш базы", null, (_, _) => QuickCache(true, false));
         cache.DropDownItems.Add("Очистить пользовательский кеш базы", null, (_, _) => QuickCache(false, true));
         cache.DropDownItems.Add("Очистить весь кеш базы", null, (_, _) => QuickCache(true, true));
         cache.DropDownItems.Add(new ToolStripSeparator());
         cache.DropDownItems.Add("Очистка кеша всех баз…", null, (_, _) => OpenCache());
         tools.Items.Add(cache);
-        var menu = new ToolStripDropDownButton("Сервис") { Alignment = ToolStripItemAlignment.Right, Tag = (Theme.GMenu, Theme.Dim) };
-        menu.DropDownItems.Add("Импорт из StartManager 1.4…", null, (_, _) => ImportLegacy(ask: true));
+        var menu = new ToolStripDropDownButton("Сервис") { Alignment = ToolStripItemAlignment.Right, Tag = (Theme.GMenu, Color.FromArgb(70, 80, 98)), DisplayStyle = ToolStripItemDisplayStyle.Image, ToolTipText = "Сервис и настройки" };
         menu.DropDownItems.Add("Найти базы на диске…", null, (_, _) => OpenScan());
         var lists = new ToolStripMenuItem("Список баз");
         lists.DropDownItems.Add("Копии списка / восстановление…", null, (_, _) => OpenListBackups());
@@ -102,20 +114,10 @@ public sealed class MainForm : Form
         lists.DropDownItems.Add(autoItem);
         menu.DropDownItems.Add(lists);
         menu.DropDownItems.Add("Очистка кеша…", null, (_, _) => OpenCache());
-        menu.DropDownItems.Add("Установленные платформы…", null, (_, _) => ShowPlatforms());
         menu.DropDownItems.Add("Проверить обновления…", null, async (_, _) => await CheckUpdates(manual: true));
-        var updItem = new ToolStripMenuItem("Проверять обновления при запуске") { Checked = _settings.CheckUpdates, CheckOnClick = true };
-        updItem.CheckedChanged += (_, _) => { _settings.CheckUpdates = updItem.Checked; SaveSettings(); };
-        menu.DropDownItems.Add(updItem);
         menu.DropDownItems.Add("Открыть ibases.v8i в блокноте", null, (_, _) => Process.Start("notepad.exe", Q(_store.UserFile)));
-        menu.DropDownItems.Add("Открыть папку настроек", null, (_, _) => Process.Start("explorer.exe", Q(Path.GetDirectoryName(_settings.FilePath)!)));
         menu.DropDownItems.Add(new ToolStripSeparator());
-        var trayItem = new ToolStripMenuItem("Сворачивать в трей при закрытии") { Checked = _settings.MinimizeToTrayOnClose, CheckOnClick = true };
-        trayItem.CheckedChanged += (_, _) => { _settings.MinimizeToTrayOnClose = trayItem.Checked; SaveSettings(); };
-        menu.DropDownItems.Add(trayItem);
-        var hideItem = new ToolStripMenuItem("Скрывать окно после запуска") { Checked = _settings.HideOnLaunch, CheckOnClick = true };
-        hideItem.CheckedChanged += (_, _) => { _settings.HideOnLaunch = hideItem.Checked; SaveSettings(); };
-        menu.DropDownItems.Add(hideItem);
+        menu.DropDownItems.Add(new ToolStripMenuItem("Настройки…", null, (_, _) => ShowSettings()) { ShortcutKeyDisplayString = "Ctrl+," });
         menu.DropDownItems.Add(new ToolStripSeparator());
         menu.DropDownItems.Add("Выход", null, (_, _) => { _reallyExit = true; Close(); });
         tools.Items.Add(menu);
@@ -140,7 +142,7 @@ public sealed class MainForm : Form
 
         void ApplyLayout()
         {
-            searchHost.Size = new Size(LogicalToDeviceUnits(210), LogicalToDeviceUnits(28));
+            searchHost.Size = new Size(LogicalToDeviceUnits(160), LogicalToDeviceUnits(28));
             var px = LogicalToDeviceUnits(18);
             tools.ImageScalingSize = new Size(px, px);
             foreach (ToolStripItem it in tools.Items)
@@ -162,21 +164,28 @@ public sealed class MainForm : Form
         _tree.NodeMouseClick += (_, e) => { if (e.Button == MouseButtons.Right) _tree.SelectedNode = e.Node; };
         _tree.KeyDown += TreeKeyDown;
         _search.TextChanged += (_, _) => RebuildTree();
+        _search.LostFocus += (_, _) => { if (_search.TextLength == 0) BeginInvoke(HideSearchIfEmpty); };
+        _tree.KeyPress += (_, e) =>
+        {   // type-to-search: any letter or digit typed in the list opens the search field with it
+            if (char.IsLetterOrDigit(e.KeyChar) && ModifierKeys is Keys.None or Keys.Shift) { ShowSearch(e.KeyChar.ToString()); e.Handled = true; }
+        };
         _search.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Down) { _tree.Focus(); e.Handled = true; }
             if (e.KeyCode == Keys.Enter) { _tree.Focus(); SelectFirstBase(); Launch(LaunchMode.Enterprise); e.Handled = e.SuppressKeyPress = true; }
-            if (e.KeyCode == Keys.Escape) { _search.Clear(); e.Handled = e.SuppressKeyPress = true; }
+            if (e.KeyCode == Keys.Escape) { _search.Clear(); _tree.Focus(); e.Handled = e.SuppressKeyPress = true; }
         };
         KeyDown += (_, e) =>
         {
-            if (e.Control && e.KeyCode == Keys.F) { _search.Focus(); _search.SelectAll(); e.Handled = true; }
+            if (e.Control && e.KeyCode == Keys.F) { ShowSearch(null); e.Handled = true; }
+            if (e.Control && e.KeyCode == Keys.I && !_search.Focused) { ShowBaseInfo(); e.Handled = e.SuppressKeyPress = true; }
             if (e.Control && e.Shift && e.KeyCode == Keys.F5) { OpenBackup(false); e.Handled = true; return; }
             if (e.Control && e.Shift && e.KeyCode == Keys.F7) { OpenBackup(true); e.Handled = true; return; }
             if (e.KeyCode == Keys.F5) { Reload(); e.Handled = true; }
-            if (e.KeyCode == Keys.Escape && !_search.Focused && _settings.MinimizeToTrayOnClose) { HideToTray(); e.Handled = true; }
+            if (e.KeyCode == Keys.Escape && !_search.Focused && _settings.TrayOnEsc) { HideToTray(); e.Handled = true; }
         };
 
+        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized && _settings.TrayOnMinimize && !_offscreen) HideToTray(); };
         _tray.DoubleClick += (_, _) => RestoreFromTray();
         _tray.ContextMenuStrip = BuildTrayMenu();
         _tray.Icon = Icon;
@@ -202,7 +211,42 @@ public sealed class MainForm : Form
 
     /// <summary>Off-screen / capture mode: show without taking focus from other windows.</summary>
     internal bool NoActivate;
+
+    /// <summary>Started with --tray (Windows autostart): stay hidden in the tray until opened.</summary>
+    internal bool StartInTray;
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (StartInTray && value)
+        {
+            StartInTray = false;
+            if (!IsHandleCreated) CreateHandle();
+            ShowInTaskbar = false;
+            value = false;
+        }
+        base.SetVisibleCore(value);
+    }
     protected override bool ShowWithoutActivation => NoActivate;
+
+    ToolStripControlHost _searchHost = null!;
+    ToolStripButton _searchBtn = null!;
+
+    /// <summary>Search is a magnifier icon; it opens into a field on click, Ctrl+F or typing in the list.</summary>
+    internal void ShowSearch(string? initial)
+    {
+        _searchBtn.Visible = false;
+        _searchHost.Visible = true;
+        _search.Focus();
+        if (initial != null) { _search.Text += initial; _search.SelectionStart = _search.TextLength; }
+        else _search.SelectAll();
+    }
+
+    void HideSearchIfEmpty()
+    {
+        if (_search.TextLength > 0 || _search.Focused) return;
+        _searchHost.Visible = false;
+        _searchBtn.Visible = true;
+    }
 
     static string Q(string s) => "\"" + s + "\"";
 
@@ -223,10 +267,14 @@ public sealed class MainForm : Form
         m.Items.Add(new ToolStripMenuItem("1С:Предприятие", null, (_, _) => Launch(LaunchMode.Enterprise)) { ShortcutKeyDisplayString = "Enter" });
         m.Items.Add(new ToolStripMenuItem("Конфигуратор", null, (_, _) => Launch(LaunchMode.Designer)) { ShortcutKeyDisplayString = "Ctrl+Enter" });
         m.Items.Add(new ToolStripMenuItem("Запуск с параметрами…", null, (_, _) => LaunchWithParams()) { ShortcutKeyDisplayString = "Ctrl+Shift+Enter" });
+        var runAs = new ToolStripMenuItem("Запустить как");
+        FillLaunchMenu(runAs.DropDown);
+        m.Items.Add(runAs);
         m.Items.Add(new ToolStripSeparator());
         var fav = new ToolStripMenuItem("Добавить в избранное", null, (_, _) => ToggleFavorite()) { ShortcutKeyDisplayString = "F8" };
         m.Items.Add(fav);
         m.Items.Add(new ToolStripMenuItem("Свойства информационной базы…", null, (_, _) => EditBase()) { ShortcutKeyDisplayString = "Alt+Enter" });
+        m.Items.Add(new ToolStripMenuItem("Сведения о базе…", null, (_, _) => ShowBaseInfo()) { ShortcutKeyDisplayString = "Ctrl+I" });
         m.Items.Add("Копировать строку подключения", null, (_, _) => { if (Selected is { } b) Clipboard.SetText(b.Connect); });
         m.Items.Add("Копировать командную строку запуска", null, (_, _) => CopyCommandLine());
         m.Items.Add("Резервная копия…", null, (_, _) => OpenBackup(false));
@@ -259,18 +307,29 @@ public sealed class MainForm : Form
         {
             m.Items.Clear();
             m.Items.Add("Открыть StartManager", null, (_, _) => RestoreFromTray());
-            var recent = RecentBases().ToList();
-            if (recent.Count > 0)
+            int px = m.LogicalToDeviceUnits(16);
+            void Section(string title, IEnumerable<InfoBase> bases, Func<InfoBase, RowIcon> icon)
             {
+                var list = bases.ToList();
+                if (list.Count == 0) return;
                 m.Items.Add(new ToolStripSeparator());
-                foreach (var b in recent)
+                m.Items.Add(new ToolStripLabel(title.ToUpperInvariant())
                 {
-                    var item = new ToolStripMenuItem(b.Name);
+                    ForeColor = Theme.Accent, Font = new Font(m.Font.FontFamily, m.Font.Size * 0.85f, FontStyle.Bold), Padding = new Padding(0, 2, 0, 0),
+                });
+                foreach (var b in list)
+                {
+                    // Click = 1С:Предприятие; the submenu has both modes.
+                    var item = new ToolStripMenuItem(b.Name, Theme.IconBitmap(icon(b), px)) { ToolTipText = "Щелчок — 1С:Предприятие" };
+                    item.Click += (_, _) => { m.Close(); Launch(b, LaunchMode.Enterprise); };
                     item.DropDownItems.Add("1С:Предприятие", null, (_, _) => Launch(b, LaunchMode.Enterprise));
                     item.DropDownItems.Add("Конфигуратор", null, (_, _) => Launch(b, LaunchMode.Designer));
                     m.Items.Add(item);
                 }
             }
+            var favs = _store.Bases.Where(b => Extras(b).Favorite).OrderBy(b => b.Name, StringComparer.InvariantCultureIgnoreCase).ToList();
+            Section("Избранное", favs, _ => RowIcon.Star);
+            Section("Последние", RecentBases().Where(b => !favs.Contains(b)), IconOf);
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Выход", null, (_, _) => { _reallyExit = true; Close(); });
         };
@@ -300,8 +359,13 @@ public sealed class MainForm : Form
             MessageBox.Show(this, $"Не удалось прочитать {_store.UserFile}:\n{ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         if (!_offscreen) AutoSaveList(); // also catches changes made by 1C itself or by hand
-        _platforms = PlatformRegistry.Discover(_settings.ExtraPlatformRoots);
+        _platforms = PlatformRegistry.Discover(_settings);
         RebuildTree(selectedId);
+        UpdateStatus();
+    }
+
+    void UpdateStatus()
+    {
         var newest = _platforms.FirstOrDefault();
         _status.Text = $"Баз: {_store.Bases.Count}   Платформ: {_platforms.Count}" +
                        (newest != null ? $" (новейшая {newest})" : " — платформа 1С не найдена!") +
@@ -315,10 +379,27 @@ public sealed class MainForm : Form
     readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase) { "§fav", "§recent", "§all", "§found" };
     bool _building;
 
-    void RebuildTree(string? selectId = null)
+    /// <summary>Stable identity of a row across rebuilds (same base can be in Favorites and in its folder).</summary>
+    static string? NodeKey(TreeNode? n) => n?.Tag switch
     {
+        InfoBase b => n.Name + "|" + b.Id,
+        string folder => "F|" + folder,
+        SectionTag s => "S|" + s.Key,
+        _ => null,
+    };
+
+    string _lastFilter = "";
+
+    /// <param name="selectId">Base to select (any of its rows).</param>
+    /// <param name="selectKey">Exact row to select (see <see cref="NodeKey"/>), wins over selectId.</param>
+    void RebuildTree(string? selectId = null, string? selectKey = null)
+    {
+        var prevSelKey = NodeKey(_tree.SelectedNode);
         selectId ??= Selected?.Id;
+        var topKey = NodeKey(_tree.TopNode);
         var filter = _search.Text.Trim();
+        bool keepScroll = filter == _lastFilter;
+        _lastFilter = filter;
         bool filtering = filter.Length > 0;
         bool Match(InfoBase b) => !filtering
             || b.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -399,9 +480,15 @@ public sealed class MainForm : Form
         _tree.EndUpdate();
         _building = false;
 
-        if (_tree.Nodes.Count > 0) _tree.TopNode = _tree.Nodes[0];
+        // Keep the list where it was (same first visible row); a new search starts from the top.
+        var top = keepScroll && topKey != null ? FindNode(_tree.Nodes, n => NodeKey(n) == topKey) : null;
+        if (top != null && top.IsVisible == false && top.Parent is { IsExpanded: false }) top = null;
+        if (top != null) _tree.TopNode = top;
+        else if (_tree.Nodes.Count > 0) _tree.TopNode = _tree.Nodes[0];
         TreeNode? toSelect = null;
-        if (selectId != null) toSelect = FindNode(_tree.Nodes, n => n.Tag is InfoBase b && b.Id == selectId && n.IsVisible)
+        var wantKey = selectKey ?? (selectId == prevSelKey?.Split('|').Last() ? prevSelKey : null);
+        if (wantKey != null) toSelect = FindNode(_tree.Nodes, n => NodeKey(n) == wantKey);
+        if (toSelect == null && selectId != null) toSelect = FindNode(_tree.Nodes, n => n.Tag is InfoBase b && b.Id == selectId && n.IsVisible)
                                          ?? FindNode(_tree.Nodes, n => n.Tag is InfoBase b && b.Id == selectId);
         _tree.SelectedNode = toSelect ?? FindNode(_tree.Nodes, n => n.Tag is InfoBase);
         ShowDetails();
@@ -521,7 +608,13 @@ public sealed class MainForm : Form
         var lines = new List<DetailsView.Line>();
         if (_missing.Contains(b)) lines.Add(new("Внимание", "Файл базы не найден: " + b.Location, Theme.Error));
         lines.Add(new(b.IsFile ? "Каталог" : b.IsServer ? "Сервер" : b.IsWeb ? "Адрес" : "Подключение", b.IsFile || b.IsServer || b.IsWeb ? b.Location : b.Connect));
-        var client = b.Client switch { ClientKind.Thin => "тонкий клиент", ClientKind.Thick => "толстый клиент", _ => "клиент авто" };
+        var client = b.Client switch
+        {
+            ClientKind.Thin => "тонкий клиент",
+            ClientKind.Thick => x.ThickMode switch { ThickMode.Managed => "толстый клиент (УП)", ThickMode.Ordinary => "толстый клиент (ОП)", _ => "толстый клиент" },
+            ClientKind.Web => "веб-клиент",
+            _ => "клиент авто",
+        };
         var arch = x.Arch switch { Arch.X64 => "x64", Arch.X86 => "x86", _ => "разрядность авто" };
         lines.Add(new("Платформа", $"{(string.IsNullOrEmpty(b.Version) ? "новейшая" : b.Version)}  ·  {arch}  ·  {client}"));
         try
@@ -544,18 +637,14 @@ public sealed class MainForm : Form
             case Keys.Enter when e.Control && e.Shift: LaunchWithParams(); break;
             case Keys.Enter when e.Alt: EditBase(); break;
             case Keys.Enter when e.Control: Launch(LaunchMode.Designer); break;
+            case Keys.Enter when e.Shift: LaunchWithLogin(); break;
+            case Keys.Oemcomma when e.Control: ShowSettings(); break;
             case Keys.F8: ToggleFavorite(); break;
             case Keys.Enter: Launch(Selected != null ? Extras(Selected).DoubleClick : LaunchMode.Enterprise); break;
             case Keys.Insert: AddBase(); break;
             case Keys.F2: EditBase(); break;
             case Keys.Delete: DeleteBase(); break;
             default:
-                if (!e.Control && !e.Alt && char.IsLetterOrDigit((char)e.KeyValue) && e.KeyCode is >= Keys.A and <= Keys.Z or >= Keys.D0 and <= Keys.D9)
-                {
-                    // Type-to-search: jump to the search box
-                    _search.Focus();
-                    return;
-                }
                 return;
         }
         e.Handled = e.SuppressKeyPress = true;
@@ -622,6 +711,7 @@ public sealed class MainForm : Form
             _status.Text = $"Запущено: {b.Name} — {plan.Platform} ({Path.GetFileName(plan.Exe)})";
             RebuildTree(b.Id);
             if (_settings.HideOnLaunch) HideToTray();
+            else if (_settings.MinimizeOnLaunch) WindowState = FormWindowState.Minimized;
         }
         catch (LaunchException ex)
         {
@@ -659,6 +749,7 @@ public sealed class MainForm : Form
         _settings.Bases[f.ResultBase.Id] = x;
         SaveAll();
         RebuildTree(f.ResultBase.Id);
+        UpdateStatus();
     }
 
     void EditBase()
@@ -675,7 +766,24 @@ public sealed class MainForm : Form
         RebuildTree(b.Id);
     }
 
-    void DeleteBase()
+    /// <summary>For live captures: open or close the 1С:Предприятие split button menu.</summary>
+    internal void DemoLaunchMenu(bool open)
+    {
+        foreach (Control c in Controls)
+            if (c is ToolStrip ts)
+                foreach (ToolStripItem it in ts.Items)
+                    if (it is ToolStripSplitButton sb) { if (open) sb.ShowDropDown(); else sb.HideDropDown(); return; }
+    }
+
+    /// <summary>For off-screen checks: delete without the confirmation box, report top/selected rows.</summary>
+    internal string DemoDelete()
+    {
+        var before = $"top={_tree.TopNode?.Text} sel={_tree.SelectedNode?.Text}";
+        DeleteBase(confirm: false);
+        return before + "  ->  " + $"top={_tree.TopNode?.Text} sel={_tree.SelectedNode?.Text}";
+    }
+
+    void DeleteBase(bool confirm = true)
     {
         if (Selected is not { } b) return;
         if (b.ReadOnly) { MessageBox.Show(this, "База из общего списка, удалить её отсюда нельзя.", b.Name); return; }
@@ -685,12 +793,69 @@ public sealed class MainForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (MessageBox.Show(this, $"Удалить «{b.Name}» из списка баз?\n\nСама база (файлы/данные на сервере) не удаляется.",
+        if (confirm && MessageBox.Show(this, $"Удалить «{b.Name}» из списка баз?\n\nСама база (файлы/данные на сервере) не удаляется.",
                 "Удаление", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        // Stay where we were: select the row above the deleted one (or below, or its folder).
+        string? neighbour = null;
+        if (_tree.SelectedNode is { } cur)
+        {
+            static bool Usable(TreeNode? n, InfoBase gone) => n != null && n.Tag is not SectionTag && !(n.Tag is InfoBase x && x == gone);
+            var cand = cur.PrevVisibleNode;
+            while (cand != null && cand.Tag is InfoBase pb && pb == b) cand = cand.PrevVisibleNode;
+            if (!Usable(cand, b)) { cand = cur.NextVisibleNode; while (cand != null && cand.Tag is InfoBase nb && nb == b) cand = cand.NextVisibleNode; }
+            if (!Usable(cand, b)) cand = cur.Parent is { Tag: string } ? cur.Parent : null;
+            neighbour = NodeKey(cand);
+        }
         _store.Remove(b);
         _settings.Bases.Remove(b.Id);
         SaveAll();
-        RebuildTree();
+        RebuildTree(selectKey: neighbour);
+        UpdateStatus();
+    }
+
+    /// <summary>Ways to start 1С:Предприятие: shared by the toolbar split button and the context menu.</summary>
+    void FillLaunchMenu(ToolStripDropDown menu)
+    {
+        menu.Font = Font; // not the bold font of the toolbar button
+        var bold = new Font(Font, FontStyle.Bold);
+        menu.Items.Add(new ToolStripMenuItem("Запустить", null, (_, _) => Launch(LaunchMode.Enterprise)) { ShortcutKeyDisplayString = "Enter", Font = bold });
+        menu.Items.Add(new ToolStripMenuItem("Запустить от имени администратора", null, (_, _) => LaunchWith(new LaunchOverrides(RunAsAdmin: true))));
+        menu.Items.Add(new ToolStripMenuItem("Запустить с авторизацией…", null, (_, _) => LaunchWithLogin()) { ShortcutKeyDisplayString = "Shift+Enter" });
+        menu.Items.Add(new ToolStripSeparator());
+        var ordinary = new ToolStripMenuItem("Толстый клиент — обычное приложение", null, (_, _) => LaunchWith(new LaunchOverrides { Client = ClientKind.Thick, ThickMode = ThickMode.Ordinary }));
+        menu.Items.Add(ordinary);
+        menu.Items.Add(new ToolStripMenuItem("Толстый клиент — управляемое приложение", null, (_, _) => LaunchWith(new LaunchOverrides { Client = ClientKind.Thick, ThickMode = ThickMode.Managed })));
+        menu.Items.Add(new ToolStripMenuItem("Тонкий клиент", null, (_, _) => LaunchWith(new LaunchOverrides { Client = ClientKind.Thin })));
+        var web = new ToolStripMenuItem("Веб-клиент (в браузере)", null, (_, _) => LaunchWith(new LaunchOverrides { Client = ClientKind.Web }));
+        menu.Items.Add(web);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Запуск с параметрами…", null, (_, _) => LaunchWithParams()) { ShortcutKeyDisplayString = "Ctrl+Shift+Enter" });
+        menu.Opening += (_, _) =>
+        {
+            ordinary.Visible = Launcher.AllowOrdinary;
+            web.Enabled = Selected is { IsWeb: true };
+            web.ToolTipText = web.Enabled ? "" : "Только для баз, опубликованных на веб-сервере (ws=…)";
+        };
+    }
+
+    void LaunchWith(LaunchOverrides o)
+    {
+        if (Selected is { } b) Launch(b, LaunchMode.Enterprise, o);
+    }
+
+    void LaunchWithLogin()
+    {
+        if (Selected is not { } b) return;
+        var r = Prompt.Show(this, "Запуск с авторизацией — " + b.Name, ("Пользователь:", Extras(b).EnterpriseUser), ("Пароль:", ""));
+        if (r == null) return;
+        LaunchWith(new LaunchOverrides { User = r[0].Trim(), Password = r[1] });
+    }
+
+    void ShowBaseInfo()
+    {
+        if (Selected is not { } b) return;
+        using var f = new BaseInfoForm(b, Extras(b), _platforms);
+        f.ShowDialog(this);
     }
 
     void ToggleFavorite()
@@ -846,13 +1011,20 @@ public sealed class MainForm : Form
         finally { _updating = false; _updateBtn.Enabled = true; }
     }
 
+    void ShowSettings()
+    {
+        using var f = new SettingsForm(_settings, ShowPlatforms, () => ImportLegacy(ask: true), async () => await CheckUpdates(manual: true));
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+        SaveSettings();
+        ShowDetails();
+    }
+
     void ShowPlatforms()
     {
-        var text = _platforms.Count == 0
-            ? "Платформы 1С не найдены."
-            : string.Join(Environment.NewLine, _platforms.Select(p =>
-                $"{p,-24} {(p.HasThick ? "1cv8 " : "     ")}{(p.HasThin ? "1cv8c" : "")}   {p.BinDir}"));
-        MessageBox.Show(this, text, "Установленные платформы", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        using var f = new PlatformsForm(_settings);
+        if (f.ShowDialog(this) != DialogResult.OK || !f.Changed) return;
+        SaveSettings();
+        Reload();
     }
 
     void HideToTray()
@@ -867,7 +1039,7 @@ public sealed class MainForm : Form
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
-        _search.Focus();
+        _tree.Focus();
     }
 
     void OnClosing(object? sender, FormClosingEventArgs e)
