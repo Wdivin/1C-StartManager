@@ -81,6 +81,9 @@ public sealed class AppSettings
     /// <summary>User's own keys for the launch parameters builder.</summary>
     public List<LaunchParamDef> CustomParams { get; set; } = new();
     public int[]? WindowBounds { get; set; }
+    /// <summary>Check GitHub releases (through gh) on start.</summary>
+    public bool CheckUpdates { get; set; } = true;
+    public DateTime? LastUpdateCheck { get; set; }
 
     [JsonIgnore] public string FilePath { get; private set; } = "";
 

@@ -23,11 +23,18 @@ public sealed class MainForm : Form
     readonly ToolStripStatusLabel _status = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     readonly NotifyIcon _tray = new() { Text = "1C StartManager" };
     bool _reallyExit;
+    UpdateInfo? _update;
+    bool _updating;
+    readonly ToolStripButton _updateBtn = new()
+    {
+        Visible = false, Alignment = ToolStripItemAlignment.Right, DisplayStyle = ToolStripItemDisplayStyle.Text,
+        ForeColor = Color.FromArgb(20, 120, 40), Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+    };
 
     public MainForm(AppSettings settings)
     {
         _settings = settings;
-        Text = "1C StartManager";
+        Text = $"1C StartManager {Updater.CurrentText}";
         Font = new Font("Segoe UI", 10f);
         Size = new Size(900, 640);
         StartPosition = FormStartPosition.CenterScreen;
@@ -75,6 +82,10 @@ public sealed class MainForm : Form
         menu.DropDownItems.Add(lists);
         menu.DropDownItems.Add("Очистка кеша…", null, (_, _) => OpenCache());
         menu.DropDownItems.Add("Установленные платформы…", null, (_, _) => ShowPlatforms());
+        menu.DropDownItems.Add("Проверить обновления…", null, async (_, _) => await CheckUpdates(manual: true));
+        var updItem = new ToolStripMenuItem("Проверять обновления при запуске") { Checked = _settings.CheckUpdates, CheckOnClick = true };
+        updItem.CheckedChanged += (_, _) => { _settings.CheckUpdates = updItem.Checked; SaveSettings(); };
+        menu.DropDownItems.Add(updItem);
         menu.DropDownItems.Add("Открыть ibases.v8i в блокноте", null, (_, _) => Process.Start("notepad.exe", Q(_store.UserFile)));
         menu.DropDownItems.Add("Открыть папку настроек", null, (_, _) => Process.Start("explorer.exe", Q(Path.GetDirectoryName(_settings.FilePath)!)));
         menu.DropDownItems.Add(new ToolStripSeparator());
@@ -133,7 +144,14 @@ public sealed class MainForm : Form
         _tray.Visible = true;
 
         FormClosing += OnClosing;
-        Shown += (_, _) => FirstRunImport();
+        Shown += async (_, _) =>
+        {
+            FirstRunImport();
+            if (_settings.CheckUpdates && (_settings.LastUpdateCheck is not { } last || DateTime.Now - last > TimeSpan.FromHours(6)))
+                await CheckUpdates(manual: false);
+        };
+        tools.Items.Add(_updateBtn);
+        _updateBtn.Click += async (_, _) => { if (_update != null) await InstallUpdate(_update); };
         Reload();
     }
 
@@ -609,6 +627,58 @@ public sealed class MainForm : Form
     {
         if (Selected is not { } b) { MessageBox.Show(this, "Выберите базу в списке.", Text); return; }
         CacheForm.QuickClear(this, b, program, user);
+    }
+
+    async Task CheckUpdates(bool manual)
+    {
+        try
+        {
+            var u = await Updater.CheckAsync();
+            _settings.LastUpdateCheck = DateTime.Now;
+            SaveSettings();
+            _update = u;
+            _updateBtn.Visible = u != null;
+            if (u != null)
+            {
+                _updateBtn.Text = $"⬆ Обновить до {u.Tag}";
+                _updateBtn.ToolTipText = $"Сейчас {Updater.CurrentText}. Доступна {u.Tag} — нажмите, чтобы установить.";
+                _status.Text = $"Доступна новая версия {u.Tag} (сейчас {Updater.CurrentText}).";
+                if (manual) await InstallUpdate(u);
+            }
+            else if (manual)
+                MessageBox.Show(this, $"У вас последняя версия ({Updater.CurrentText}).", "Обновление", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            Log("update check: " + ex.Message);
+            if (manual) MessageBox.Show(this, "Не удалось проверить обновления:\n" + ex.Message, "Обновление", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    async Task InstallUpdate(UpdateInfo u)
+    {
+        if (_updating) return;
+        var notes = u.Notes.Length > 600 ? u.Notes[..600] + "…" : u.Notes;
+        if (MessageBox.Show(this,
+                $"Установить версию {u.Tag}? Сейчас {Updater.CurrentText}.\n\n{notes}\n\nПрограмма скачает {Backup.FormatSize(u.Size)} и перезапустится.",
+                "Обновление", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        _updating = true;
+        _updateBtn.Enabled = false;
+        try
+        {
+            var exe = await Updater.DownloadAndReplaceAsync(u, new Progress<int>(p => _status.Text = $"Скачивание обновления {u.Tag}: {p}%"));
+            Log($"UPDATE {Updater.CurrentText} -> {u.Tag}");
+            Process.Start(new ProcessStartInfo(exe, "--after-update") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! });
+            _reallyExit = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            Log("update failed: " + ex);
+            MessageBox.Show(this, "Обновление не установлено:\n" + ex.Message + $"\n\nМожно скачать вручную: {Updater.ReleasesPage}", "Обновление",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { _updating = false; _updateBtn.Enabled = true; }
     }
 
     void ShowPlatforms()
