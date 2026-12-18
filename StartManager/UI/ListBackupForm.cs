@@ -134,7 +134,7 @@ public sealed class ListBackupForm : Form
                 var (text, _) = ListBackup.Read(s.Path);
                 var current = _store.Bases.Select(b => b.Id).Where(i => i.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 int missing = 0;
-                foreach (var sec in IniDocument.Parse(text).Sections.Where(x => x.Name.Length > 0)
+                foreach (var sec in IniDocument.Parse(text).Sections.Where(x => x.Name.Length > 0 && !InfoBase.IsGroupSection(x))
                              .OrderBy(x => x.Get("Folder")).ThenBy(x => x.Name))
                 {
                     bool absent = !current.Contains(sec.Get("ID") ?? "");
@@ -217,7 +217,7 @@ public sealed class ListBackupForm : Form
         try
         {
             var (text, extras) = ListBackup.ReadAny(d.FileName);
-            int count = IniDocument.Parse(text).Sections.Count(x => x.Name.Length > 0);
+            int count = IniDocument.Parse(text).Sections.Count(x => x.Name.Length > 0 && !InfoBase.IsGroupSection(x));
             var r = MessageBox.Show(this,
                 $"В файле баз: {count}.\n\n«Да» — добавить недостающие в текущий список.\n«Нет» — заменить текущий список этим файлом.\n\nТекущий список будет сохранён как копия.",
                 "Импорт списка", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);

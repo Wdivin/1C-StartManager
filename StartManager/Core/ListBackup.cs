@@ -23,7 +23,7 @@ public static class ListBackup
 
     static string HashOf(byte[] data) => Convert.ToHexString(SHA256.HashData(data))[..16];
 
-    static int CountBases(string text) => IniDocument.Parse(text).Sections.Count(s => s.Name.Length > 0);
+    static int CountBases(string text) => IniDocument.Parse(text).Sections.Count(s => s.Name.Length > 0 && !InfoBase.IsGroupSection(s));
 
     /// <summary>Creates a copy of the list file as it is on disk now.</summary>
     public static ListSnapshot Create(string v8iPath, AppSettings s, bool auto, string comment = "")
@@ -134,17 +134,23 @@ public static class ListBackup
         if (replace)
         {
             target = src;
-            count = src.Sections.Count(x => x.Name.Length > 0);
+            count = src.Sections.Count(x => x.Name.Length > 0 && !InfoBase.IsGroupSection(x));
         }
         else
         {
             target = File.Exists(v8iPath) ? IniDocument.Load(v8iPath) : new IniDocument();
             var ids = target.Sections.Select(x => x.Get("ID") ?? "").Where(x => x.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var connects = target.Sections.Select(x => Norm(x.Get("Connect"))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var connects = target.Sections.Where(x => !InfoBase.IsGroupSection(x)).Select(x => Norm(x.Get("Connect"))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var groups = target.Sections.Where(InfoBase.IsGroupSection).Select(InfoBase.GroupPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
             count = 0;
             foreach (var sec in src.Sections.Where(x => x.Name.Length > 0))
             {
                 var id = sec.Get("ID") ?? "";
+                if (InfoBase.IsGroupSection(sec))
+                {   // folders travel along but are not counted as bases
+                    if (!ids.Contains(id) && groups.Add(InfoBase.GroupPath(sec))) target.Sections.Add(sec);
+                    continue;
+                }
                 if (id.Length > 0 ? ids.Contains(id) : connects.Contains(Norm(sec.Get("Connect")))) continue;
                 if (id.Length > 0 && connects.Contains(Norm(sec.Get("Connect")))) continue; // same base under another ID
                 target.Sections.Add(sec);

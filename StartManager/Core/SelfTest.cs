@@ -173,6 +173,35 @@ public static class SelfTest
                 var parts = LaunchParams.Split("/ConfigurationRepositoryF \"\\\\srv\\repo x\" /N user /DisableSplash");
                 Check(parts.Count == 3 && parts[0] == "/ConfigurationRepositoryF \"\\\\srv\\repo x\"", "params split: " + string.Join(" | ", parts));
             }
+
+            // 12. Groups (folders) in ibases.v8i are sections without Connect=
+            {
+                var gDir = Path.Combine(root, "groups");
+                Directory.CreateDirectory(gDir);
+                var gv8i = Path.Combine(gDir, "ibases.v8i");
+                File.WriteAllText(gv8i,
+                    "[MICROTRON]\r\nID=11111111-1111-1111-1111-111111111111\r\nOrderInList=1\r\nFolder=/\r\nOrderInTree=1\r\nExternal=0\r\n" +
+                    "[Архив]\r\nID=22222222-2222-2222-2222-222222222222\r\nFolder=/MICROTRON\r\nExternal=0\r\n" +
+                    "[Пустая]\r\nID=33333333-3333-3333-3333-333333333333\r\nFolder=/\r\nExternal=0\r\n" +
+                    "[MT база]\r\nConnect=Srvr=\"srv\";Ref=\"mt\";\r\nID=44444444-4444-4444-4444-444444444444\r\nFolder=/MICROTRON\r\nExternal=0\r\n" +
+                    "[Корневая]\r\nConnect=File=\"C:\\x\";\r\nID=55555555-5555-5555-5555-555555555555\r\nFolder=/\r\nExternal=0\r\n",
+                    new System.Text.UTF8Encoding(true));
+                var gs = new InfoBaseStore(gv8i);
+                gs.Load();
+                var folders = gs.AllFolders().ToList();
+                Check(gs.Bases.Count == 2 && gs.Bases.All(q => q.Name is "MT база" or "Корневая"), $"groups are not bases ({gs.Bases.Count}: {string.Join(", ", gs.Bases.Select(q => q.Name))})");
+                Check(folders.Contains("/MICROTRON") && folders.Contains("/MICROTRON/Архив") && folders.Contains("/Пустая"), "group folders incl. nested/empty: " + string.Join(", ", folders));
+                gs.Save();
+                Check(File.ReadAllText(gv8i).Contains("[Пустая]"), "group sections kept on save");
+                var gst = AppSettings.Load(Path.Combine(gDir, "settings.json"));
+                var snap = ListBackup.Create(gv8i, gst, auto: false);
+                Check(snap.BaseCount == 2, $"list copy counts bases only ({snap.BaseCount})");
+                var other = Path.Combine(gDir, "other.v8i");
+                File.WriteAllText(other, "[Своя]\r\nConnect=File=\"C:\\y\";\r\nID=66666666-6666-6666-6666-666666666666\r\nFolder=/\r\n", new System.Text.UTF8Encoding(true));
+                int addedG = ListBackup.Restore(File.ReadAllText(gv8i), new(), other, gst, replace: false);
+                var os = new InfoBaseStore(other); os.Load();
+                Check(addedG == 2 && os.Bases.Count == 3 && os.Groups.Count == 3, $"merge brings groups, counts bases ({addedG}, bases {os.Bases.Count}, groups {os.Groups.Count})");
+            }
         }
         catch (Exception ex) { Check(false, "unexpected: " + ex); }
         finally

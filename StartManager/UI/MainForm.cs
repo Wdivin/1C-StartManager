@@ -304,6 +304,8 @@ public sealed class MainForm : Form
             return node.Nodes;
         }
 
+        if (!filtering) // folders first (empty groups too), then bases — like the old StartManager and 1C itself
+            foreach (var f in _store.AllFolders().OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase)) FolderCollection(f);
         foreach (var b in _store.Bases.Where(Match)
                      .OrderBy(b => InfoBaseStore.NormalizeFolder(b.Folder), StringComparer.CurrentCultureIgnoreCase)
                      .ThenBy(b => b.Name, StringComparer.CurrentCultureIgnoreCase))

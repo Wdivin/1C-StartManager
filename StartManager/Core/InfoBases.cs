@@ -17,6 +17,17 @@ public sealed class InfoBase
     }
 
     public IniSection Section { get; }
+
+    /// <summary>1C stores tree groups as sections without Connect=. They are folders, not bases.</summary>
+    public static bool IsGroupSection(IniSection s) => s.Name.Length > 0 && string.IsNullOrWhiteSpace(s.Get("Connect"));
+
+    /// <summary>Full folder path a group section stands for: its Folder + its name.</summary>
+    public static string GroupPath(IniSection s)
+    {
+        var parent = InfoBaseStore.NormalizeFolder(s.GetOr("Folder", "/"));
+        return (parent == "/" ? "" : parent) + "/" + s.Name.Trim();
+    }
+
     public string SourceFile { get; }
     public bool ReadOnly { get; }
 
@@ -140,8 +151,12 @@ public sealed class InfoBaseStore
         Bases.Clear();
         Warnings.Clear();
         _userDoc = File.Exists(UserFile) ? IniDocument.Load(UserFile) : new IniDocument();
+        Groups.Clear();
         foreach (var s in _userDoc.Sections.Where(s => s.Name.Length > 0))
+        {
+            if (InfoBase.IsGroupSection(s)) { Groups.Add(InfoBase.GroupPath(s)); continue; }
             Bases.Add(new InfoBase(s, UserFile, readOnly: false));
+        }
 
         foreach (var common in OneCPaths.CommonInfoBaseFiles())
         {
@@ -149,7 +164,8 @@ public sealed class InfoBaseStore
             {
                 var doc = IniDocument.Load(common);
                 foreach (var s in doc.Sections.Where(s => s.Name.Length > 0))
-                    if (!Bases.Any(b => b.Id.Length > 0 && b.Id == s.Get("ID")))
+                    if (InfoBase.IsGroupSection(s)) Groups.Add(InfoBase.GroupPath(s));
+                    else if (!Bases.Any(b => b.Id.Length > 0 && b.Id == s.Get("ID")))
                         Bases.Add(new InfoBase(s, common, readOnly: true));
             }
             catch (Exception ex) { Warnings.Add($"Не удалось прочитать общий список {common}: {ex.Message}"); }
@@ -188,8 +204,11 @@ public sealed class InfoBaseStore
         Bases.Remove(b);
     }
 
+    /// <summary>Folder paths of the group sections (empty groups included).</summary>
+    public List<string> Groups { get; } = new();
+
     public IEnumerable<string> AllFolders() =>
-        Bases.Select(b => NormalizeFolder(b.Folder)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f);
+        Bases.Select(b => NormalizeFolder(b.Folder)).Concat(Groups.Select(NormalizeFolder)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(f => f);
 
     public static string NormalizeFolder(string f)
     {
