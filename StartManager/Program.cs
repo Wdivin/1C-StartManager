@@ -15,6 +15,13 @@ static class Program
             SelfTest.Run(report, legacy == null ? null : Path.Combine(Path.GetDirectoryName(legacy)!, "BackupScripts"));
             return;
         }
+        if (args.Length > 1 && args[0] == "--render-live")
+        {
+            ApplicationConfiguration.Initialize();
+            Directory.CreateDirectory(args[1]);
+            UiRender.RenderMain(args[1], live: true);
+            return;
+        }
         if (args.Length > 1 && args[0] == "--render")
         {
             ApplicationConfiguration.Initialize();

@@ -8,6 +8,8 @@ namespace StartManager.UI;
 /// </summary>
 public static class UiRender
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
     static void ForceHandles(Control c)
     {
         _ = c.Handle;
@@ -24,9 +26,78 @@ public static class UiRender
         bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
     }
 
+    /// <summary>Main window on a throwaway demo list in temp (real list and settings untouched).</summary>
+    public static void RenderMain(string dir, bool live = false)
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "sm_render_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string Db(string name, int kb)
+            {
+                var d = Path.Combine(tmp, name);
+                Directory.CreateDirectory(d);
+                using (var fs = File.Create(Path.Combine(d, "1Cv8.1CD"))) fs.SetLength(kb * 1024L);
+                return d;
+            }
+            var v8i = Path.Combine(tmp, "ibases.v8i");
+            var sb = new System.Text.StringBuilder();
+            int id = 0;
+            string Id() => $"00000000-0000-0000-0000-{++id:000000000000}";
+            void Group(string name, string folder) => sb.Append($"[{name}]\r\nID={Id()}\r\nFolder={folder}\r\nExternal=0\r\n");
+            void Base(string name, string connect, string folder, string ver = "8.3") =>
+                sb.Append($"[{name}]\r\nConnect={connect}\r\nID={Id()}\r\nFolder={folder}\r\nVersion={ver}\r\nExternal=0\r\nApp=Auto\r\n");
+            Group("MICROTRON", "/"); Group("Money", "/"); Group("Клиенты", "/"); Group("Типовые", "/");
+            Base("MT TEST", "Srvr=\"srv-1c\";Ref=\"mt_test\";", "/MICROTRON");
+            Base("MT Рабочая", "Srvr=\"srv-1c\";Ref=\"mt\";", "/MICROTRON");
+            Base("Бухгалтерия 3.0", $"File=\"{Db("buh", 31200)}\";", "/Типовые", "8.3.27");
+            Base("ЗУП 3.1", $"File=\"{Db("zup", 12_800)}\";", "/Типовые", "");
+            Base("1C-OpenRouter [06.10.2025]", "File=\"Z:\\nope\\base\";", "/");
+            Base("Demo_DT", $"File=\"{Db("demo", 50893)}\";", "/");
+            Base("HTTP-Connector [08.05.2025]", $"File=\"{Db("http", 3707)}\";", "/");
+            Base("MICROTRON - BackUp", "Srvr=\"srv-1c\";Ref=\"mt_bk\";", "/");
+            Base("N", $"File=\"{Db("n", 27_000)}\";", "/", "8.5");
+            Base("TEST FOR MT", "Srvr=\"srv-1c\";Ref=\"test_mt\";", "/");
+            Base("Портал", "ws=\"https://example.local/portal\";", "/");
+            File.WriteAllText(v8i, sb.ToString(), new System.Text.UTF8Encoding(true));
+
+            var st = AppSettings.Load(Path.Combine(tmp, "settings.json"));
+            var store = new InfoBaseStore(v8i);
+            store.Load();
+            BaseExtras X(string name) => st.For(store.Bases.First(b => b.Name == name).Id);
+            X("MT TEST").Favorite = true; X("MT TEST").LastLaunch = DateTime.Now.AddHours(-2); X("MT TEST").Arch = Arch.X64;
+            X("Demo_DT").Favorite = true; X("Demo_DT").LastLaunch = DateTime.Now.AddDays(-1);
+            X("N").LastLaunch = DateTime.Now.AddDays(-15);
+            X("HTTP-Connector [08.05.2025]").LastLaunch = new DateTime(2025, 5, 12);
+            st.ShowRecent = false; st.MinimizeToTrayOnClose = false;
+
+            using var f = new MainForm(st, v8i, offscreen: true) { Size = new Size(980, 680), NoActivate = live };
+            if (live)
+            {
+                // Real window, shown without focus for ~2 s, captured with PrintWindow (works even if covered), then closed.
+                f.StartPosition = FormStartPosition.Manual;
+                var wa = Screen.PrimaryScreen!.WorkingArea;
+                f.Location = new Point(wa.Right - f.Width - 20, wa.Top + 20);
+                f.Show();
+                f.DemoSelect("MT TEST", "/Типовые");
+                var until = DateTime.Now.AddSeconds(2);
+                while (DateTime.Now < until) { Application.DoEvents(); Thread.Sleep(30); }
+                using var bmp = new Bitmap(f.Width, f.Height);
+                using (var g = Graphics.FromImage(bmp)) { var hdc = g.GetHdc(); PrintWindow(f.Handle, hdc, 2); g.ReleaseHdc(hdc); }
+                bmp.Save(Path.Combine(dir, "main_live.png"), System.Drawing.Imaging.ImageFormat.Png);
+                f.Close();
+                return;
+            }
+            f.DemoSelect("MT TEST", "/Типовые");
+            Save(f, Path.Combine(dir, "main.png"));
+        }
+        finally { try { Directory.Delete(tmp, true); } catch { } }
+    }
+
     public static void RenderAll(string dir)
     {
         Directory.CreateDirectory(dir);
+        RenderMain(dir);
         var settings = AppSettings.Load();
         var store = new InfoBaseStore();
         store.Load();

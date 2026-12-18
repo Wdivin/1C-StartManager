@@ -6,20 +6,15 @@ namespace StartManager.UI;
 public sealed class MainForm : Form
 {
     readonly AppSettings _settings;
-    readonly InfoBaseStore _store = new();
+    readonly InfoBaseStore _store;
+    readonly bool _offscreen;
     List<Platform> _platforms = new();
 
-    readonly TreeView _tree = new()
-    {
-        Dock = DockStyle.Fill, HideSelection = false, FullRowSelect = true, ShowLines = false,
-        ItemHeight = 24, BorderStyle = BorderStyle.None,
-    };
-    readonly TextBox _search = new() { Dock = DockStyle.Top, PlaceholderText = "Поиск (Ctrl+F)…" };
-    readonly TextBox _details = new()
-    {
-        Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
-        ScrollBars = ScrollBars.Vertical, BackColor = SystemColors.Window,
-    };
+    readonly BaseTree _tree = new() { Dock = DockStyle.Fill };
+    readonly TextBox _search = new() { BorderStyle = BorderStyle.None, PlaceholderText = "Поиск по имени или пути  (Ctrl+F)" };
+    readonly DetailsView _details = new() { Dock = DockStyle.Fill };
+    readonly Dictionary<string, long> _sizes = new(StringComparer.OrdinalIgnoreCase); // 1Cv8.1CD size by base dir, -1 = unknown
+    readonly HashSet<string> _sizing = new(StringComparer.OrdinalIgnoreCase);
     readonly ToolStripStatusLabel _status = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     readonly NotifyIcon _tray = new() { Text = "1C StartManager" };
     bool _reallyExit;
@@ -31,12 +26,18 @@ public sealed class MainForm : Form
         ForeColor = Color.FromArgb(20, 120, 40), Font = new Font("Segoe UI", 10f, FontStyle.Bold),
     };
 
-    public MainForm(AppSettings settings)
+    /// <param name="v8iPath">Other list file (off-screen rendering with demo data).</param>
+    /// <param name="offscreen">Never shown: no tray icon, no list autosave.</param>
+    public MainForm(AppSettings settings, string? v8iPath = null, bool offscreen = false)
     {
         _settings = settings;
+        _store = new InfoBaseStore(v8iPath);
+        _offscreen = offscreen;
         Text = $"1C StartManager {Updater.CurrentText}";
-        Font = new Font("Segoe UI", 10f);
-        Size = new Size(900, 640);
+        Font = new Font("Segoe UI", 9.75f);
+        BackColor = Color.White;
+        ToolStripManager.Renderer = new Theme.FlatRenderer();
+        Size = new Size(980, 680);
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -46,30 +47,35 @@ public sealed class MainForm : Form
             Bounds = new Rectangle(wb[0], wb[1], wb[2], wb[3]);
         }
 
-        var tools = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 2, 6, 2), ImageScalingSize = new Size(20, 20) };
-        tools.Items.Add(Btn("▶ 1С:Предприятие", "Enter", () => Launch(LaunchMode.Enterprise)));
-        tools.Items.Add(Btn("⚙ Конфигуратор", "Ctrl+Enter", () => Launch(LaunchMode.Designer)));
+        var tools = new ToolStrip
+        {
+            GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(8, 5, 8, 5), BackColor = Color.White,
+        };
+        var launchBtn = Btn("1С:Предприятие", "Enter", Theme.GPlay, Theme.Green, () => Launch(LaunchMode.Enterprise));
+        launchBtn.Font = new Font(Font, FontStyle.Bold);
+        tools.Items.Add(launchBtn);
+        tools.Items.Add(Btn("Конфигуратор", "Ctrl+Enter", Theme.GWrench, Theme.Accent, () => Launch(LaunchMode.Designer)));
         tools.Items.Add(new ToolStripSeparator());
-        tools.Items.Add(Btn("Добавить", "Ins", AddBase));
-        tools.Items.Add(Btn("Изменить", "F2", EditBase));
-        tools.Items.Add(Btn("Удалить", "Del", DeleteBase));
+        tools.Items.Add(Btn("Добавить", "Ins", Theme.GAdd, Theme.Dim, AddBase));
+        tools.Items.Add(Btn("Изменить", "F2", Theme.GEdit, Theme.Dim, EditBase));
+        tools.Items.Add(Btn("Удалить", "Del", Theme.GDelete, Theme.Dim, DeleteBase));
         tools.Items.Add(new ToolStripSeparator());
-        tools.Items.Add(Btn("Обновить", "F5", Reload));
+        tools.Items.Add(Btn("Обновить", "F5", Theme.GRefresh, Theme.Dim, Reload));
         tools.Items.Add(new ToolStripSeparator());
-        var bk = new ToolStripDropDownButton("Резервирование");
+        var bk = new ToolStripDropDownButton("Резервирование") { Tag = (Theme.GSave, Theme.Dim) };
         bk.DropDownItems.Add(new ToolStripMenuItem("Выгрузить…", null, (_, _) => OpenBackup(false)) { ShortcutKeyDisplayString = "Ctrl+Shift+F5" });
         bk.DropDownItems.Add(new ToolStripMenuItem("Список копий / восстановление…", null, (_, _) => OpenBackup(true)) { ShortcutKeyDisplayString = "Ctrl+Shift+F7" });
         bk.DropDownItems.Add(new ToolStripSeparator());
         bk.DropDownItems.Add("Сценарии резервирования…", null, (_, _) => EditScripts());
         tools.Items.Add(bk);
-        var cache = new ToolStripDropDownButton("Кеш");
+        var cache = new ToolStripDropDownButton("Кеш") { Tag = (Theme.GBroom, Theme.Dim) };
         cache.DropDownItems.Add("Очистить программный кеш базы", null, (_, _) => QuickCache(true, false));
         cache.DropDownItems.Add("Очистить пользовательский кеш базы", null, (_, _) => QuickCache(false, true));
         cache.DropDownItems.Add("Очистить весь кеш базы", null, (_, _) => QuickCache(true, true));
         cache.DropDownItems.Add(new ToolStripSeparator());
         cache.DropDownItems.Add("Очистка кеша всех баз…", null, (_, _) => OpenCache());
         tools.Items.Add(cache);
-        var menu = new ToolStripDropDownButton("Сервис") { Alignment = ToolStripItemAlignment.Right };
+        var menu = new ToolStripDropDownButton("Сервис") { Alignment = ToolStripItemAlignment.Right, Tag = (Theme.GMenu, Theme.Dim) };
         menu.DropDownItems.Add("Импорт из StartManager 1.4…", null, (_, _) => ImportLegacy(ask: true));
         menu.DropDownItems.Add("Найти базы на диске…", null, (_, _) => OpenScan());
         var lists = new ToolStripMenuItem("Список баз");
@@ -99,26 +105,70 @@ public sealed class MainForm : Form
         menu.DropDownItems.Add("Выход", null, (_, _) => { _reallyExit = true; Close(); });
         tools.Items.Add(menu);
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 5 };
-        var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
-        left.Controls.Add(_tree);
-        left.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
-        left.Controls.Add(_search);
-        split.Panel1.Controls.Add(left);
-        var bottom = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 6, 10, 6), BackColor = SystemColors.Window };
-        bottom.Controls.Add(_details);
-        split.Panel2.Controls.Add(bottom);
+        // Search: a rounded box with a magnifier, on a white strip
+        var searchBox = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+        searchBox.Paint += (_, e) =>
+        {
+            var r = new Rectangle(0, 0, searchBox.Width - 1, searchBox.Height - 1);
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var path = Theme.Rounded(r, LogicalToDeviceUnits(5));
+            using var p = new Pen(_search.Focused ? Theme.Accent : Color.FromArgb(208, 213, 221));
+            e.Graphics.DrawPath(p, path);
+            int g = LogicalToDeviceUnits(16);
+            Theme.DrawGlyph(e.Graphics, Theme.GSearch, Theme.Faint, new Rectangle(LogicalToDeviceUnits(9), (searchBox.Height - g) / 2, g, g));
+        };
+        searchBox.Click += (_, _) => _search.Focus();
+        _search.Dock = DockStyle.Fill;
+        _search.BackColor = Color.White;
+        searchBox.Controls.Add(_search);
+        _search.GotFocus += (_, _) => searchBox.Invalidate();
+        _search.LostFocus += (_, _) => searchBox.Invalidate();
+        var searchStrip = new Panel { Dock = DockStyle.Top, BackColor = Color.White };
+        searchStrip.Controls.Add(searchBox);
 
-        var statusStrip = new StatusStrip();
+        var header = new BaseTreeHeader(_tree);
+        var split = _split = new SplitContainer
+        {
+            Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 4, BackColor = Color.White,
+            FixedPanel = FixedPanel.Panel2,
+        };
+        split.Panel1.Controls.Add(_tree);
+        split.Panel1.Controls.Add(header);
+        split.Panel2.Controls.Add(_details);
+
+        var statusStrip = new StatusStrip { SizingGrip = false, Padding = new Padding(10, 0, 10, 0) };
+        _status.ForeColor = Theme.Dim;
         statusStrip.Items.Add(_status);
 
         Controls.Add(split);
+        Controls.Add(searchStrip);
         Controls.Add(tools);
         Controls.Add(statusStrip);
-        Load += (_, _) => { split.SplitterDistance = Math.Max(200, ClientSize.Height - 210); };
+
+        void ApplyLayout()
+        {
+            int pad = LogicalToDeviceUnits(12), boxH = LogicalToDeviceUnits(32);
+            searchStrip.Height = boxH + LogicalToDeviceUnits(14);
+            searchStrip.Padding = new Padding(pad, LogicalToDeviceUnits(8), pad, LogicalToDeviceUnits(6));
+            int textH = _search.PreferredHeight;
+            searchBox.Padding = new Padding(LogicalToDeviceUnits(32), Math.Max(0, (boxH - textH) / 2), LogicalToDeviceUnits(8), 0);
+            var px = LogicalToDeviceUnits(18);
+            tools.ImageScalingSize = new Size(px, px);
+            foreach (ToolStripItem it in tools.Items)
+                if (it.Tag is ValueTuple<string, Color> t) it.Image = Theme.Glyph(t.Item1, t.Item2, px);
+        }
+        ApplyLayout();
+        DpiChanged += (_, _) => BeginInvoke(ApplyLayout);
+        Load += (_, _) =>
+        {
+            ApplyLayout();
+            FixSplit();
+        };
 
         _tree.ContextMenuStrip = BuildContextMenu();
         _tree.AfterSelect += (_, _) => ShowDetails();
+        _tree.AfterExpand += (_, e) => { if (!_building && e.Node != null) _expanded.Add(e.Node.Name); };
+        _tree.AfterCollapse += (_, e) => { if (!_building && e.Node != null) _expanded.Remove(e.Node.Name); };
         _tree.NodeMouseDoubleClick += (_, e) => { if (e.Node?.Tag is InfoBase b) Launch(Extras(b).DoubleClick); };
         _tree.NodeMouseClick += (_, e) => { if (e.Button == MouseButtons.Right) _tree.SelectedNode = e.Node; };
         _tree.KeyDown += TreeKeyDown;
@@ -141,11 +191,14 @@ public sealed class MainForm : Form
         _tray.DoubleClick += (_, _) => RestoreFromTray();
         _tray.ContextMenuStrip = BuildTrayMenu();
         _tray.Icon = Icon;
-        _tray.Visible = true;
+        _tray.Visible = !_offscreen;
+        _tree.Describe = DescribeNode;
 
         FormClosing += OnClosing;
         Shown += async (_, _) =>
         {
+            MeasureSizes();
+            if (_offscreen) return; // demo window: no import prompt, no update check
             FirstRunImport();
             if (_settings.CheckUpdates && (_settings.LastUpdateCheck is not { } last || DateTime.Now - last > TimeSpan.FromHours(6)))
                 await CheckUpdates(manual: false);
@@ -155,11 +208,22 @@ public sealed class MainForm : Form
         Reload();
     }
 
+    SplitContainer _split = null!;
+    void FixSplit() => _split.SplitterDistance = Math.Max(LogicalToDeviceUnits(200), _split.Height - LogicalToDeviceUnits(170));
+
+    /// <summary>Off-screen / capture mode: show without taking focus from other windows.</summary>
+    internal bool NoActivate;
+    protected override bool ShowWithoutActivation => NoActivate;
+
     static string Q(string s) => "\"" + s + "\"";
 
-    ToolStripButton Btn(string text, string hint, Action onClick)
+    ToolStripButton Btn(string text, string hint, string glyph, Color color, Action onClick)
     {
-        var b = new ToolStripButton(text) { ToolTipText = $"{text} ({hint})", DisplayStyle = ToolStripItemDisplayStyle.Text };
+        var b = new ToolStripButton(text)
+        {
+            ToolTipText = $"{text} ({hint})", DisplayStyle = ToolStripItemDisplayStyle.ImageAndText,
+            Tag = (glyph, color), Padding = new Padding(3, 2, 3, 2),
+        };
         b.Click += (_, _) => onClick();
         return b;
     }
@@ -237,6 +301,7 @@ public sealed class MainForm : Form
     void Reload()
     {
         var selectedId = Selected?.Id;
+        _sizes.Clear();
         try
         {
             _store.Load();
@@ -245,7 +310,7 @@ public sealed class MainForm : Form
         {
             MessageBox.Show(this, $"Не удалось прочитать {_store.UserFile}:\n{ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-        AutoSaveList(); // also catches changes made by 1C itself or by hand
+        if (!_offscreen) AutoSaveList(); // also catches changes made by 1C itself or by hand
         _platforms = PlatformRegistry.Discover(_settings.ExtraPlatformRoots);
         RebuildTree(selectedId);
         var newest = _platforms.FirstOrDefault();
@@ -253,6 +318,13 @@ public sealed class MainForm : Form
                        (newest != null ? $" (новейшая {newest})" : " — платформа 1С не найдена!") +
                        (_store.Warnings.Count > 0 ? "   ⚠ " + string.Join("; ", _store.Warnings) : "");
     }
+
+    sealed record SectionTag(string Key, string Title, RowIcon Icon, int Count);
+
+    readonly HashSet<InfoBase> _missing = new();
+    readonly Dictionary<string, int> _folderCounts = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase) { "§fav", "§recent", "§all", "§found" };
+    bool _building;
 
     void RebuildTree(string? selectId = null)
     {
@@ -263,30 +335,49 @@ public sealed class MainForm : Form
             || b.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
             || b.Location.Contains(filter, StringComparison.OrdinalIgnoreCase);
 
+        _building = true;
         _tree.BeginUpdate();
         _tree.Nodes.Clear();
-        var boldFont = new Font(_tree.Font, FontStyle.Bold);
+        _missing.Clear();
+        foreach (var b in _store.Bases) if (BaseScanner.IsMissing(b)) _missing.Add(b);
+
+        TreeNode Section(string key, string title, RowIcon icon, int count)
+        {
+            var n = new TreeNode(title) { Tag = new SectionTag(key, title, icon, count), Name = key };
+            _tree.Nodes.Add(n);
+            return n;
+        }
 
         if (!filtering)
         {
-            var favs = _store.Bases.Where(b => Extras(b).Favorite).OrderBy(b => b.Name).ToList();
+            var favs = _store.Bases.Where(b => Extras(b).Favorite).OrderBy(b => b.Name, StringComparer.InvariantCultureIgnoreCase).ToList();
             if (favs.Count > 0)
             {
-                var n = new TreeNode("★ Избранное") { NodeFont = boldFont };
-                foreach (var b in favs) n.Nodes.Add(BaseNode(b));
-                _tree.Nodes.Add(n);
-                n.Expand();
+                var s = Section("§fav", "Избранное", RowIcon.Star, favs.Count);
+                foreach (var b in favs) s.Nodes.Add(BaseNode(b, "fav"));
             }
             if (_settings.ShowRecent)
             {
                 var rec = RecentBases().ToList();
                 if (rec.Count > 0)
                 {
-                    var n = new TreeNode("🕑 Недавние") { NodeFont = boldFont };
-                    foreach (var b in rec) n.Nodes.Add(BaseNode(b, withDate: true));
-                    _tree.Nodes.Add(n);
-                    n.Expand();
+                    var s = Section("§recent", "Недавние", RowIcon.Clock, rec.Count);
+                    foreach (var b in rec) s.Nodes.Add(BaseNode(b, "recent"));
                 }
+            }
+        }
+
+        var shown = _store.Bases.Where(Match).ToList();
+        var all = Section(filtering ? "§found" : "§all", filtering ? "Найдено" : "Информационные базы", RowIcon.None, shown.Count);
+
+        _folderCounts.Clear();
+        foreach (var b in shown)
+        {
+            var f = InfoBaseStore.NormalizeFolder(b.Folder);
+            while (f.Length > 1)
+            {
+                _folderCounts[f] = _folderCounts.GetValueOrDefault(f) + 1;
+                f = f[..f.LastIndexOf('/')];
             }
         }
 
@@ -294,45 +385,121 @@ public sealed class MainForm : Form
         TreeNodeCollection FolderCollection(string folder)
         {
             folder = InfoBaseStore.NormalizeFolder(folder);
-            if (folder == "/") return _tree.Nodes;
+            if (folder == "/") return all.Nodes;
             if (folderNodes.TryGetValue(folder, out var existing)) return existing.Nodes;
             var parent = folder[..folder.LastIndexOf('/')];
             var coll = FolderCollection(parent.Length == 0 ? "/" : parent);
-            var node = new TreeNode("📁 " + folder[(folder.LastIndexOf('/') + 1)..]) { NodeFont = boldFont, Tag = folder };
+            var node = new TreeNode(folder[(folder.LastIndexOf('/') + 1)..]) { Tag = folder, Name = folder };
             coll.Add(node);
             folderNodes[folder] = node;
             return node.Nodes;
         }
 
         if (!filtering) // folders first (empty groups too), then bases — like the old StartManager and 1C itself
-            foreach (var f in _store.AllFolders().OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase)) FolderCollection(f);
-        foreach (var b in _store.Bases.Where(Match)
-                     .OrderBy(b => InfoBaseStore.NormalizeFolder(b.Folder), StringComparer.CurrentCultureIgnoreCase)
-                     .ThenBy(b => b.Name, StringComparer.CurrentCultureIgnoreCase))
+            foreach (var f in _store.AllFolders().OrderBy(f => f, StringComparer.InvariantCultureIgnoreCase)) FolderCollection(f);
+        foreach (var b in shown
+                     .OrderBy(b => InfoBaseStore.NormalizeFolder(b.Folder), StringComparer.InvariantCultureIgnoreCase)
+                     .ThenBy(b => b.Name, StringComparer.InvariantCultureIgnoreCase))
         {
-            FolderCollection(b.Folder).Add(BaseNode(b));
+            FolderCollection(b.Folder).Add(BaseNode(b, ""));
         }
-        if (filtering || folderNodes.Count < 15) foreach (var fn in folderNodes.Values) fn.Expand();
+
+        foreach (TreeNode s in _tree.Nodes) if (_expanded.Contains(s.Name)) s.Expand();
+        foreach (var fn in folderNodes.Values) if (filtering || _expanded.Contains(fn.Name)) fn.Expand();
 
         _tree.EndUpdate();
+        _building = false;
 
+        if (_tree.Nodes.Count > 0) _tree.TopNode = _tree.Nodes[0];
         TreeNode? toSelect = null;
-        if (selectId != null) toSelect = FindNode(_tree.Nodes, n => n.Tag is InfoBase b && b.Id == selectId);
+        if (selectId != null) toSelect = FindNode(_tree.Nodes, n => n.Tag is InfoBase b && b.Id == selectId && n.IsVisible)
+                                         ?? FindNode(_tree.Nodes, n => n.Tag is InfoBase b && b.Id == selectId);
         _tree.SelectedNode = toSelect ?? FindNode(_tree.Nodes, n => n.Tag is InfoBase);
         ShowDetails();
+        MeasureSizes();
     }
 
-    TreeNode BaseNode(InfoBase b, bool withDate = false)
+    /// <summary>For off-screen renders: expand folders and select a base.</summary>
+    internal void DemoSelect(string baseName, params string[] expandFolders)
     {
-        var x = Extras(b);
-        var text = b.Name;
-        if (withDate && x.LastLaunch is { } d) text += $"   — {d:dd.MM HH:mm}";
-        bool missing = BaseScanner.IsMissing(b);
-        if (missing) text += "   (нет файла базы)";
-        var n = new TreeNode(text) { Tag = b, ToolTipText = b.Location };
-        if (missing) n.ForeColor = Color.Firebrick;
-        if (b.ReadOnly) n.ForeColor = SystemColors.GrayText;
-        return n;
+        foreach (var f in expandFolders) _expanded.Add(f);
+        FixSplit();
+        RebuildTree(_store.Bases.FirstOrDefault(b => b.Name == baseName)?.Id);
+        _tree.Focus();
+    }
+
+    TreeNode BaseNode(InfoBase b, string context) => new(b.Name) { Tag = b, Name = context };
+
+    RowIcon IconOf(InfoBase b) => _missing.Contains(b) ? RowIcon.Missing
+        : b.IsServer ? RowIcon.ServerBase : b.IsWeb ? RowIcon.WebBase : RowIcon.FileBase;
+
+    RowView? DescribeNode(TreeNode n)
+    {
+        switch (n.Tag)
+        {
+            case SectionTag s:
+                return new RowView { Kind = RowKind.Section, Text = s.Title, Icon = s.Icon, Badge = s.Count.ToString() };
+            case string folder:
+                var c = _folderCounts.GetValueOrDefault(folder);
+                return new RowView { Kind = RowKind.Folder, Icon = RowIcon.Folder, Text = n.Text, Badge = c > 0 ? "  " + c : null };
+            case InfoBase b:
+                var x = Extras(b);
+                bool missing = _missing.Contains(b);
+                var v = new RowView
+                {
+                    Kind = RowKind.Base,
+                    Icon = n.Name == "fav" ? RowIcon.Star : IconOf(b),
+                    Text = b.Name,
+                    Italic = missing,
+                    Fore = missing ? Theme.Error : b.ReadOnly ? Theme.Dim : null,
+                    Platform = b.Version,
+                    PlatformNote = (b.Version.Length == 0 ? "авто" : "") + (x.Arch switch { Arch.X64 => "  x64", Arch.X86 => "  x86", _ => "" }),
+                };
+                if (x.LastLaunch is { } d)
+                {
+                    var today = DateTime.Today;
+                    v.Date = d.Date == today ? d.ToString("HH:mm") : d.Date == today.AddDays(-1) ? "вчера" : d.ToString("dd.MM.yy");
+                    v.DateRecent = today - d.Date < TimeSpan.FromDays(7);
+                }
+                if (missing) v.Size = "нет файла";
+                else if (b.IsFile && _sizes.TryGetValue(b.ConnectParam("File") ?? "", out var size) && size >= 0) v.Size = FormatSize(size);
+                return v;
+        }
+        return null;
+    }
+
+    static string FormatSize(long bytes) => bytes switch
+    {
+        < 1L << 20 => $"{Math.Max(1, bytes >> 10)} КБ",
+        < 1L << 30 => $"{bytes / (double)(1L << 20):0.#} МБ",
+        _ => $"{bytes / (double)(1L << 30):0.##} ГБ",
+    };
+
+    /// <summary>Sizes of 1Cv8.1CD files, read in the background (network folders can be slow).</summary>
+    void MeasureSizes()
+    {
+        if (!_offscreen && !IsHandleCreated) return; // called again from Shown
+        var dirs = _store.Bases.Where(b => b.IsFile && !_missing.Contains(b))
+            .Select(b => b.ConnectParam("File") ?? "").Where(d => d.Length > 0 && !_sizes.ContainsKey(d) && _sizing.Add(d)).ToList();
+        if (dirs.Count == 0) return;
+        void Measure()
+        {
+            var found = new Dictionary<string, long>();
+            foreach (var d in dirs)
+            {
+                long len = -1;
+                try { var fi = new FileInfo(Path.Combine(d, "1Cv8.1CD")); if (fi.Exists) len = fi.Length; } catch { }
+                found[d] = len;
+            }
+            void Apply()
+            {
+                foreach (var kv in found) { _sizes[kv.Key] = kv.Value; _sizing.Remove(kv.Key); }
+                _tree.Invalidate();
+            }
+            if (_offscreen) Apply();
+            else if (!IsDisposed) try { BeginInvoke(Apply); } catch (InvalidOperationException) { }
+        }
+        if (_offscreen) Measure(); else Task.Run(Measure);
     }
 
     static TreeNode? FindNode(TreeNodeCollection nodes, Func<TreeNode, bool> pred)
@@ -353,25 +520,31 @@ public sealed class MainForm : Form
 
     void ShowDetails()
     {
-        if (Selected is not { } b) { _details.Text = ""; return; }
-        var x = Extras(b);
-        var lines = new List<string>
+        if (_tree.SelectedNode?.Tag is string folder)
         {
-            $"{b.Name}   [{b.KindText}]",
-            $"Подключение: {b.Connect}",
-            $"Версия: {(string.IsNullOrEmpty(b.Version) ? "самая новая" : b.Version)}   Разрядность: {x.Arch}   Клиент: {b.Client}",
-        };
+            _details.Display(RowIcon.Folder, _tree.SelectedNode.Text, "Папка",
+                new() { new("Баз в папке", _folderCounts.GetValueOrDefault(folder).ToString()), new("Путь", folder) });
+            return;
+        }
+        if (Selected is not { } b) { _details.Clear("Выберите базу в списке"); return; }
+        var x = Extras(b);
+        var lines = new List<DetailsView.Line>();
+        if (_missing.Contains(b)) lines.Add(new("Внимание", "Файл базы не найден: " + b.Location, Theme.Error));
+        lines.Add(new(b.IsFile ? "Каталог" : b.IsServer ? "Сервер" : b.IsWeb ? "Адрес" : "Подключение", b.IsFile || b.IsServer || b.IsWeb ? b.Location : b.Connect));
+        var client = b.Client switch { ClientKind.Thin => "тонкий клиент", ClientKind.Thick => "толстый клиент", _ => "клиент авто" };
+        var arch = x.Arch switch { Arch.X64 => "x64", Arch.X86 => "x86", _ => "разрядность авто" };
+        lines.Add(new("Платформа", $"{(string.IsNullOrEmpty(b.Version) ? "новейшая" : b.Version)}  ·  {arch}  ·  {client}"));
         try
         {
             var plan = Launcher.Build(b, x, LaunchMode.Enterprise, _platforms);
-            lines.Add($"Будет запущено: {plan.Platform}  →  {Path.GetFileName(plan.Exe)}");
+            lines.Add(new("Будет запущено", $"{plan.Platform}  →  {Path.GetFileName(plan.Exe)}"));
         }
-        catch (LaunchException ex) { lines.Add("⚠ " + ex.Message.Replace("\n", " ")); }
-        if (x.LastLaunch is { } d) lines.Add($"Последний запуск: {d:dd.MM.yyyy HH:mm}");
-        if (x.PasswordNeedsReentry) lines.Add("⚠ Пароль из старого StartManager не перенесён — введите его в «Изменить → Доступ».");
-        if (b.ReadOnly) lines.Add($"Из общего списка (только чтение): {b.SourceFile}");
-        if (!string.IsNullOrWhiteSpace(x.Note)) lines.Add("Заметка: " + x.Note);
-        _details.Text = string.Join(Environment.NewLine, lines);
+        catch (LaunchException ex) { lines.Add(new("Будет запущено", ex.Message.Replace("\n", " "), Theme.Error)); }
+        if (x.LastLaunch is { } d) lines.Add(new("Последний запуск", d.ToString("dd.MM.yyyy HH:mm")));
+        if (x.PasswordNeedsReentry) lines.Add(new("Пароль", "не перенесён из старого StartManager — введите в свойствах базы", Theme.Warn));
+        if (b.ReadOnly) lines.Add(new("Общий список", b.SourceFile + " (только чтение)", Theme.Dim));
+        if (!string.IsNullOrWhiteSpace(x.Note)) lines.Add(new("Заметка", x.Note));
+        _details.Display(IconOf(b), b.Name, b.KindText, lines);
     }
 
     void TreeKeyDown(object? sender, KeyEventArgs e)
